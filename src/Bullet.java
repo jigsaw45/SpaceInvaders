@@ -1,73 +1,68 @@
 import java.awt.Color;
-import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
 
+/** A player projectile. vx lets the triple-shot power-up spread its bullets. */
 public class Bullet {
-    private int x,y;
-    private int width = 5;
-    private int height = 10;
 
-    public Bullet(int startX, int startY){
+    private double x;
+    private double y;
+    private final double vx;
+
+    private final int width = 6;
+    private final int height = 14;
+    private final double speed = 14;
+
+    public Bullet(int startX, int startY) {
+        this(startX, startY, 0);
+    }
+
+    public Bullet(int startX, int startY, double vx) {
         this.x = startX;
         this.y = startY;
+        this.vx = vx;
     }
 
-    public void moveUp(){
-        y-=20;
-        /*
-        int num = 0;
-        if(x>=300){
-            num = (int)(Math.random()*20)+1;
-        }else{
-            num = (int)(Math.random()*10)+1;
-        }
-        width = num;
-        height = num;
-
-
-        int totallyNormalNumber = (int)(Math.random()*2)+1;
-        int rantwo = (int)(Math.random()*2)+1;
-        if(totallyNormalNumber==2){
-            if(rantwo==2){
-                height += (int)(totallyNormalNumber/2)+1;
-                y+=num;
-            }else{
-                height -= (int)(totallyNormalNumber/2)+1;
-                y-=num*2;
-
-            }
-            width += (int)(totallyNormalNumber/2)+1;
-            x+=10;
-        }else{
-            if(rantwo==2){
-                height += (int)(totallyNormalNumber/2)+1;
-                y+=num;
-            }else{
-                height -= (int)(totallyNormalNumber/2)+1;
-                y-=num*2;
-            }
-            width -= (int)(totallyNormalNumber/2)+1;
-            x-=10;
-        }*/
-
-
+    public void moveUp() {
+        y -= speed;
+        x += vx;
     }
-    public void draw(Graphics g){
-        g.setColor(Color.yellow);
-        g.fillRect(x,y,width,height);
+
+    public boolean isOffScreen() {
+        return y < -30 || x < -30 || x > 830;
     }
-    public boolean isOffScreen(){
-        return y<0;
+
+    public void draw(Graphics2D g) {
+        int ix = (int) x;
+        int iy = (int) y;
+
+        g.setColor(new Color(0, 255, 255, 45));
+        g.fillRoundRect(ix - 4, iy - 4, width + 8, height + 8, 10, 10);
+
+        g.setColor(new Color(120, 245, 255));
+        g.fillRoundRect(ix, iy, width, height, 6, 6);
+
+        g.setColor(Color.WHITE);
+        g.fillRoundRect(ix + 2, iy + 2, width - 4, height - 6, 4, 4);
     }
-    public int getWidth(){
+
+    public int getWidth() {
         return width;
     }
-    public int getHeight(){
+
+    public int getHeight() {
         return height;
     }
-    public int getX(){return x;}
-    public int getY(){return y;}
-    public Rectangle getBounds(){
-        return new Rectangle(x,y,width,height);
+
+    public int getX() {
+        return (int) x;
+    }
+
+    public int getY() {
+        return (int) y;
+    }
+
+    public Rectangle getBounds() {
+        return new Rectangle((int) x, (int) y, width, height);
     }
 }

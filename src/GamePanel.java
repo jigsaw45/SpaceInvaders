@@ -1,92 +1,289 @@
-import javax.swing.*;
-import java.awt.*;
-import java.awt.event.*;
-import java.io.*;
+import javax.swing.JPanel;
+import javax.swing.Timer;
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.GradientPaint;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
+import java.awt.event.ActionListener;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Random;
 
 public class GamePanel extends JPanel implements ActionListener {
 
-    private Player player;
-    private Timer timer;
+    private static final long serialVersionUID = 1L;
 
-    private boolean movingLeft = false;
-    private boolean movingRight = false;
-    private boolean isShooting = false;
+    public static final int WIDTH = 800;
+    public static final int HEIGHT = 600;
 
-    private ArrayList<Bullet> bullets = new ArrayList<>();
-    private ArrayList<Enemy> enemies = new ArrayList<>();
-    private ArrayList<EnemyBullet> enemyBullets = new ArrayList<>();
+    private enum State {
+        MENU, PLAYING, PAUSED, GAME_OVER
+    }
 
-    private int score = 0;
-    private int time = 0;
-    private int countDown = 60000;
-    private int lives = 3;
+    private static class ScoreEntry {
+        String name;
+        int score;
 
-    private boolean isGameOver = false;
-    private long lastShot = 0;
+        ScoreEntry(String name, int score) {
+            this.name = name;
+            this.score = score;
+        }
+    }
 
-    private Boss boss = null;
-    private boolean bossSpawned = false;
+    private static class Star {
+        double x;
+        double y;
+        double speed;
+        int size;
+        int alpha;
 
-    // leaderboard
+        Star(Random random) {
+            x = random.nextInt(WIDTH);
+            y = random.nextInt(HEIGHT);
+            speed = 0.15 + random.nextDouble() * 1.2;
+            size = random.nextInt(2) + 1;
+            alpha = 55 + random.nextInt(160);
+        }
+
+        void update() {
+            y += speed;
+            if (y > HEIGHT) {
+                y = 0;
+                x = Math.random() * WIDTH;
+            }
+        }
+    }
+
+    private final Player player;
+    private final Timer timer;
+    private final Random random = new Random();
+
+    private final List<Bullet> bullets = new ArrayList<>();
+    private final List<Enemy> enemies = new ArrayList<>();
+    private final List<EnemyBullet> enemyBullets = new ArrayList<>();
+    private final List<PowerUp> powerUps = new ArrayList<>();
+    private final List<Particle> particles = new ArrayList<>();
+    private final List<FloatingText> texts = new ArrayList<>();
+    private final List<Star> stars = new ArrayList<>();
+    private final List<ScoreEntry> leaderboard = new ArrayList<>();
+
+    private State state = State.MENU;
+
+    private boolean movingLeft;
+    private boolean movingRight;
+    private boolean shooting;
+
+    private int score;
+    private int highScore;
+    private int lives;
+    private int wave;
+    private int combo;
+    private int comboTimer;
+    private int screenShake;
+    private int flashTimer;
+    private int menuBlink;
+
+    private long elapsed;
+    private long lastShot;
+
+    private double spawnTimer;
+    private double spawnInterval;
+
+    private int toastTimer;
+    private String toastText = "";
+    private boolean newHighScore;
+
     private String playerName = "PLAYER";
-    private ArrayList<String> names = new ArrayList<>();
-    private ArrayList<Integer> scores = new ArrayList<>();
 
-    // sprites
-    private Sprite gameOverImage;
-    private Sprite backgroundImage;
-    private Sprite playerImage;
-    private Sprite bulletImage;
-    private Sprite enemyImage;
-    private Sprite bossImage;
+    private Sprite backgroundSprite;
+    private Sprite playerSprite;
+    private Sprite enemySprite;
+    private Sprite bossSprite;
+    private BufferedImage backgroundScaled;
+
+    private Boss boss;
+    private boolean bossActive;
+    private int bossLevel;
+    private int nextBossScore;
+    private long nextBossTime;
+    private int bossWarning;
 
     public GamePanel() {
+        setPreferredSize(new Dimension(WIDTH, HEIGHT));
+        setBackground(Color.BLACK);
+        setDoubleBuffered(true);
 
-        setPreferredSize(new Dimension(800, 600));
+        loadSprites();
+        loadLeaderboard();
+        highScore = leaderboard.isEmpty() ? 0 : leaderboard.get(0).score;
 
-        gameOverImage = new Sprite("gameover.png");
-        backgroundImage = new Sprite("beautiful-shining-stars-night-sky.jpg");
-        playerImage = new Sprite("image-removebg-preview.png");
-        bulletImage = new Sprite("ece9923d1a76efc5720579e31715d58c.png");
-        enemyImage = new Sprite("download-removebg-preview.png");
-        bossImage = new Sprite("something.jpeg");
+        for (int i = 0; i < 90; i++) {
+            stars.add(new Star(random));
+        }
 
-        player = new Player(380, 500);
+        player = new Player(WIDTH / 2 - 24, 520);
 
         timer = new Timer(16, this);
         timer.start();
-
-        loadLeaderboard();
 
         setFocusable(true);
         requestFocusInWindow();
 
         addKeyListener(new KeyAdapter() {
-
             @Override
             public void keyPressed(KeyEvent e) {
-
-                int key = e.getKeyCode();
-
-                if (key == KeyEvent.VK_LEFT) movingLeft = true;
-                if (key == KeyEvent.VK_RIGHT) movingRight = true;
-                if (key == KeyEvent.VK_SPACE) isShooting = true;
+                handleKeyPressed(e.getKeyCode());
             }
 
             @Override
             public void keyReleased(KeyEvent e) {
-
                 int key = e.getKeyCode();
+                if (key == KeyEvent.VK_LEFT || key == KeyEvent.VK_A) movingLeft = false;
+                if (key == KeyEvent.VK_RIGHT || key == KeyEvent.VK_D) movingRight = false;
+                if (key == KeyEvent.VK_SPACE) shooting = false;
+            }
 
-                if (key == KeyEvent.VK_LEFT) movingLeft = false;
-                if (key == KeyEvent.VK_RIGHT) movingRight = false;
-                if (key == KeyEvent.VK_SPACE) isShooting = false;
+            @Override
+            public void keyTyped(KeyEvent e) {
+                if (state != State.MENU) return;
+
+                char c = e.getKeyChar();
+                if (Character.isISOControl(c)) return;
+                if (!(Character.isLetterOrDigit(c) || c == ' ')) return;
+                if (playerName.length() >= 10) return;
+
+                playerName = (playerName + c).toUpperCase();
             }
         });
     }
 
-    // ---------------- GAME LOOP ----------------
+    private void loadSprites() {
+        backgroundSprite = new Sprite("beautiful-shining-stars-night-sky.jpg");
+        playerSprite = new Sprite("image-removebg-preview.png");
+        enemySprite = new Sprite("download-removebg-preview.png");
+        bossSprite = new Sprite("Tung-Tung-Tung-Sahur-Transparent-HQ.png");
+
+        if (backgroundSprite.isLoaded()) {
+            backgroundScaled = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = backgroundScaled.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(backgroundSprite.getImage(), 0, 0, WIDTH, HEIGHT, null);
+            g.dispose();
+        }
+    }
+
+    private void handleKeyPressed(int key) {
+        if (key == KeyEvent.VK_M && state != State.MENU) {
+            Sound.toggle();
+            showToast(Sound.isEnabled() ? "SOUND ON" : "SOUND OFF", 900);
+            return;
+        }
+
+        switch (state) {
+            case MENU:
+                if (key == KeyEvent.VK_ENTER) {
+                    startGame();
+                } else if (key == KeyEvent.VK_BACK_SPACE && playerName.length() > 0) {
+                    playerName = playerName.substring(0, playerName.length() - 1);
+                }
+                break;
+
+            case PLAYING:
+                if (key == KeyEvent.VK_LEFT || key == KeyEvent.VK_A) movingLeft = true;
+                if (key == KeyEvent.VK_RIGHT || key == KeyEvent.VK_D) movingRight = true;
+                if (key == KeyEvent.VK_SPACE) shooting = true;
+                if (key == KeyEvent.VK_P || key == KeyEvent.VK_ESCAPE) {
+                    state = State.PAUSED;
+                    movingLeft = false;
+                    movingRight = false;
+                    shooting = false;
+                }
+                break;
+
+            case PAUSED:
+                if (key == KeyEvent.VK_P || key == KeyEvent.VK_ESCAPE || key == KeyEvent.VK_ENTER) {
+                    state = State.PLAYING;
+                } else if (key == KeyEvent.VK_Q) {
+                    state = State.MENU;
+                    resetWorld();
+                }
+                break;
+
+            case GAME_OVER:
+                if (key == KeyEvent.VK_ENTER) {
+                    state = State.MENU;
+                } else if (key == KeyEvent.VK_R) {
+                    startGame();
+                }
+                break;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // GAME FLOW
+    // ------------------------------------------------------------------
+
+    private void startGame() {
+        resetWorld();
+        playerName = playerName.trim().isEmpty() ? "PLAYER" : playerName.trim();
+        movingLeft = false;
+        movingRight = false;
+        shooting = false;
+        state = State.PLAYING;
+        showToast("WAVE 1", 1400);
+        Sound.wave();
+        requestFocusInWindow();
+    }
+
+    private void resetWorld() {
+        bullets.clear();
+        enemies.clear();
+        enemyBullets.clear();
+        powerUps.clear();
+        particles.clear();
+        texts.clear();
+
+        player.reset();
+
+        boss = null;
+        bossActive = false;
+        bossLevel = 0;
+        bossWarning = 0;
+        nextBossScore = 1000;
+        nextBossTime = 35000;
+
+        score = 0;
+        lives = 3;
+        wave = 1;
+        combo = 0;
+        comboTimer = 0;
+        elapsed = 0;
+        screenShake = 0;
+        flashTimer = 0;
+        lastShot = 0;
+        spawnTimer = 500;
+        spawnInterval = 1400;
+        toastTimer = 0;
+        newHighScore = false;
+    }
 
     @Override
     public void actionPerformed(ActionEvent e) {
@@ -95,179 +292,495 @@ public class GamePanel extends JPanel implements ActionListener {
     }
 
     private void update() {
+        menuBlink += 16;
 
-        if (isGameOver || lives <= 0) return;
+        if (toastTimer > 0) toastTimer -= 16;
+        if (flashTimer > 0) flashTimer -= 16;
+        if (screenShake > 0) screenShake = Math.max(0, screenShake - 1);
 
-        time += 16;
-        countDown -= 16;
+        for (Star star : stars) {
+            star.update();
+        }
 
-        if (countDown <= 0) {
-            endGame();
+        updateEffects();
+
+        if (state == State.MENU || state == State.GAME_OVER || state == State.PAUSED) {
             return;
         }
 
-        spawnEnemies();
-        spawnBoss();
+        elapsed += 16;
 
-        updatePlayer();
-        updateBullets();
-        updateEnemies();
-        updateEnemyBullets();
-        updateBoss();
-    }
-
-    // ---------------- PLAYER ----------------
-
-    private void updatePlayer() {
+        player.update();
 
         if (movingLeft) player.moveLeft();
         if (movingRight) player.moveRight();
 
+        handleShooting();
+        updateBullets();
+        updateEnemies();
+        updateEnemyBullets();
+        updatePowerUps();
+        updateBoss();
+        updateSpawner();
+        updateBossTrigger();
+        updateCombo();
+        updateWave();
+    }
+
+    private void handleShooting() {
         long now = System.currentTimeMillis();
-
-        if (isShooting && now - lastShot > 200) {
-
-            bullets.add(new Bullet(
-                    player.getX() + player.getWidth() / 2,
-                    player.getY()
-            ));
-
+        if (shooting && now - lastShot >= player.getShootCooldown()) {
+            firePlayerShot();
             lastShot = now;
         }
     }
 
-    // ---------------- BULLETS ----------------
+    private void firePlayerShot() {
+        int startX = player.getX() + player.getWidth() / 2 - 3;
+        int startY = player.getY() - 12;
+
+        bullets.add(new Bullet(startX, startY, 0));
+
+        if (player.isTriple()) {
+            bullets.add(new Bullet(startX, startY + 4, -3.4));
+            bullets.add(new Bullet(startX, startY + 4, 3.4));
+        }
+
+        Sound.shoot();
+    }
+
+    private void updateCombo() {
+        if (comboTimer > 0) {
+            comboTimer -= 16;
+            if (comboTimer <= 0) {
+                combo = 0;
+            }
+        }
+    }
+
+    private int getMultiplier() {
+        return 1 + Math.min(combo, 20) / 5;
+    }
+
+    private void updateWave() {
+        int newWave = 1 + (int) (elapsed / 15000);
+        if (newWave != wave) {
+            wave = newWave;
+            showToast("WAVE " + wave, 1300);
+            Sound.wave();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // PLAYER BULLETS
+    // ------------------------------------------------------------------
 
     private void updateBullets() {
-
         for (int i = bullets.size() - 1; i >= 0; i--) {
+            Bullet bullet = bullets.get(i);
+            bullet.moveUp();
 
-            Bullet b = bullets.get(i);
-            b.moveUp();
-
-            if (b.isOffScreen()) {
+            if (bullet.isOffScreen()) {
                 bullets.remove(i);
                 continue;
             }
 
-            for (Enemy e : enemies) {
+            if (hitEnemy(bullet)) {
+                bullets.remove(i);
+                continue;
+            }
 
-                if (e.isAlive() && b.getBounds().intersects(e.getBounds())) {
+            if (boss != null && !boss.isEntering()
+                    && bullet.getBounds().intersects(boss.getBounds())) {
 
-                    e.setAlive(false);
-                    bullets.remove(i);
-                    score += 100;
-                    break;
+                boss.damage(1);
+                bullets.remove(i);
+                spawnSparks(bullet.getX(), bullet.getY(), 5,
+                        new Color(255, 180, 80), 3);
+                Sound.bossHit();
+
+                if (boss.isDead()) {
+                    defeatBoss();
                 }
             }
         }
     }
 
-    // ---------------- ENEMIES ----------------
+    private boolean hitEnemy(Bullet bullet) {
+        for (Enemy enemy : enemies) {
+            if (!enemy.isAlive()) continue;
+            if (!bullet.getBounds().intersects(enemy.getBounds())) continue;
 
-    private void spawnEnemies() {
+            enemy.hit(1);
+            spawnSparks(bullet.getX(), bullet.getY(), 4,
+                    new Color(120, 240, 255), 2.5);
 
-        if (time % 1600 == 0) {
-
-            int baseEnemies = 1;
-            int extraEnemies = time / 12000; // ramps difficulty over time
-
-            for (int i = 0; i < baseEnemies + extraEnemies; i++) {
-                enemies.add(new Enemy(ranNum(0, 760), 0));
+            if (enemy.isAlive()) {
+                Sound.enemyHit();
+            } else {
+                onEnemyKilled(enemy);
             }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private void onEnemyKilled(Enemy enemy) {
+        combo++;
+        comboTimer = 2600;
+        int multiplier = getMultiplier();
+        int gained = enemy.getPoints() * multiplier;
+        score += gained;
+
+        double cx = enemy.getX() + enemy.getWidth() / 2.0;
+        double cy = enemy.getY() + enemy.getHeight() / 2.0;
+
+        texts.add(new FloatingText(cx, enemy.getY(),
+                "+" + gained + (multiplier > 1 ? "  x" + multiplier : ""),
+                multiplier > 1 ? new Color(255, 220, 90) : Color.WHITE));
+
+        spawnExplosion(cx, cy, enemy.getType() == Enemy.TYPE_TANK ? 28 : 16);
+
+        Sound.explosion();
+        screenShake = Math.max(screenShake, enemy.getType() == Enemy.TYPE_TANK ? 7 : 3);
+
+        if (random.nextDouble() < 0.14) {
+            powerUps.add(new PowerUp(cx, cy, randomPowerUpType()));
         }
     }
+
+    // ------------------------------------------------------------------
+    // ENEMIES
+    // ------------------------------------------------------------------
 
     private void updateEnemies() {
+        for (int i = enemies.size() - 1; i >= 0; i--) {
+            Enemy enemy = enemies.get(i);
 
-        for (Enemy e : enemies) {
-
-            if (!e.isAlive()) continue;
-
-            if (e.getBounds().intersects(player.getBounds())) {
-                damagePlayer();
-                e.setAlive(false);
+            if (!enemy.isAlive()) {
+                enemies.remove(i);
                 continue;
             }
 
-            e.moveDownAndReverse();
+            if (enemy.getY() > HEIGHT) {
+                enemies.remove(i);
+                damagePlayer();
+                continue;
+            }
 
-            if (Math.random() < 0.002) {
+            enemy.update();
 
+            if (enemy.getY() > HEIGHT) {
+                enemies.remove(i);
+                damagePlayer();
+                continue;
+            }
+
+            if (enemy.getBounds().intersects(player.getBounds())) {
+                enemies.remove(i);
+                damagePlayer();
+                continue;
+            }
+
+            double shootChance;
+            switch (enemy.getType()) {
+                case Enemy.TYPE_TANK:
+                    shootChance = 0.0038;
+                    break;
+                case Enemy.TYPE_DIVER:
+                    shootChance = 0.0012;
+                    break;
+                default:
+                    shootChance = 0.0008;
+                    break;
+            }
+
+            if (random.nextDouble() < shootChance) {
                 enemyBullets.add(new EnemyBullet(
-                        e.getX() + e.getWidth() / 2,
-                        e.getY() + e.getHeight()
-                ));
+                        enemy.getX() + enemy.getWidth() / 2.0,
+                        enemy.getY() + enemy.getHeight(),
+                        0, 4.4, new Color(255, 110, 70)));
             }
         }
-
-        enemies.removeIf(e -> !e.isAlive());
     }
 
-    // ---------------- ENEMY BULLETS ----------------
+    private void spawnEnemy() {
+        int type = Enemy.TYPE_GRUNT;
+        double roll = random.nextDouble();
+
+        if (wave >= 2 && roll < 0.28) {
+            type = Enemy.TYPE_DIVER;
+        } else if (wave >= 4 && roll > 0.82) {
+            type = Enemy.TYPE_TANK;
+        }
+
+        int x = 20 + random.nextInt(WIDTH - 90);
+        enemies.add(new Enemy(x, -60, type));
+    }
+
+    private void updateSpawner() {
+        spawnTimer -= 16;
+        if (spawnTimer > 0) return;
+
+        int count = 1 + Math.min(2, wave / 3);
+        if (wave >= 5 && random.nextDouble() < 0.35) {
+            count++;
+        }
+
+        for (int i = 0; i < count; i++) {
+            spawnEnemy();
+        }
+
+        spawnInterval = Math.max(460, 1400 - wave * 65);
+        if (bossActive) {
+            spawnInterval *= 1.7;
+        }
+
+        spawnTimer = spawnInterval + random.nextInt(350);
+    }
 
     private void updateEnemyBullets() {
-
         for (int i = enemyBullets.size() - 1; i >= 0; i--) {
+            EnemyBullet bullet = enemyBullets.get(i);
+            bullet.update();
 
-            EnemyBullet b = enemyBullets.get(i);
-
-            b.moveDown();
-
-            if (b.isOffScreen()) {
+            if (bullet.isOffScreen()) {
                 enemyBullets.remove(i);
                 continue;
             }
 
-            if (b.getBounds().intersects(player.getBounds())) {
-
+            if (bullet.getBounds().intersects(player.getBounds())) {
                 enemyBullets.remove(i);
                 damagePlayer();
             }
         }
     }
 
-    // ---------------- BOSS ----------------
+    // ------------------------------------------------------------------
+    // POWER-UPS
+    // ------------------------------------------------------------------
+
+    private int randomPowerUpType() {
+        double roll = random.nextDouble();
+        if (roll < 0.35) return PowerUp.RAPID;
+        if (roll < 0.65) return PowerUp.TRIPLE;
+        if (roll < 0.90) return PowerUp.SHIELD;
+        return PowerUp.LIFE;
+    }
+
+    private void updatePowerUps() {
+        for (int i = powerUps.size() - 1; i >= 0; i--) {
+            PowerUp powerUp = powerUps.get(i);
+            powerUp.update();
+
+            if (powerUp.isOffScreen()) {
+                powerUps.remove(i);
+                continue;
+            }
+
+            if (!powerUp.getBounds().intersects(player.getBounds())) continue;
+
+            powerUps.remove(i);
+            applyPowerUp(powerUp);
+        }
+    }
+
+    private void applyPowerUp(PowerUp powerUp) {
+        String message;
+
+        switch (powerUp.getType()) {
+            case PowerUp.RAPID:
+                player.grantRapid(8000);
+                message = "RAPID FIRE!";
+                break;
+            case PowerUp.TRIPLE:
+                player.grantTriple(8000);
+                message = "TRIPLE SHOT!";
+                break;
+            case PowerUp.SHIELD:
+                player.grantShield(12000);
+                message = "SHIELD ONLINE!";
+                break;
+            default:
+                if (lives < 5) {
+                    lives++;
+                    message = "EXTRA LIFE!";
+                } else {
+                    score += 500;
+                    message = "+500";
+                }
+                break;
+        }
+
+        showToast(message, 1200);
+        Sound.powerUp();
+        spawnSparks(player.getX() + player.getWidth() / 2.0,
+                player.getY(), 12, powerUp.getColor(), 3.5);
+    }
+
+    // ------------------------------------------------------------------
+    // BOSS
+    // ------------------------------------------------------------------
+
+    private void updateBossTrigger() {
+        if (bossActive) return;
+
+        if (bossWarning > 0) {
+            bossWarning -= 16;
+            if (bossWarning <= 0) {
+                spawnBoss();
+            }
+            return;
+        }
+
+        if (score >= nextBossScore || elapsed >= nextBossTime) {
+            bossWarning = 2600;
+            enemyBullets.clear();
+            screenShake = 12;
+            Sound.bossWarn();
+        }
+    }
 
     private void spawnBoss() {
+        bossLevel++;
+        boss = new Boss(bossLevel);
+        bossActive = true;
+        bossWarning = 0;
 
-        if (score >= 2000 && !bossSpawned) {
-            boss = new Boss();
-            bossSpawned = true;
+        for (Enemy enemy : enemies) {
+            spawnExplosion(enemy.getX() + enemy.getWidth() / 2.0,
+                    enemy.getY() + enemy.getHeight() / 2.0, 10);
         }
+        enemies.clear();
+        enemyBullets.clear();
+
+        showToast("TUNG TUNG TUNG SAHUR", 2600);
+        Sound.bossWarn();
+        screenShake = 18;
     }
 
     private void updateBoss() {
-
         if (boss == null) return;
 
-        boss.move();
+        boss.update();
 
-        for (int i = bullets.size() - 1; i >= 0; i--) {
+        if (boss.isEntering()) return;
 
-            Bullet b = bullets.get(i);
+        if (boss.canFire()) {
+            boss.resetFireTimer();
+            fireBossPattern();
+        }
 
-            if (b.getBounds().intersects(boss.getBounds())) {
-
-                boss.damage();
-                bullets.remove(i);
-
-                if (boss.isDead()) {
-
-                    score += 10000;
-                    boss = null;
-                }
-
-                return;
-            }
+        if (boss.getBounds().intersects(player.getBounds())) {
+            damagePlayer();
         }
     }
 
-    // ---------------- DAMAGE ----------------
+    private void fireBossPattern() {
+        double mx = boss.getMouthX();
+        double my = boss.getMouthY();
+
+        int pattern = random.nextInt(3);
+
+        if (pattern == 0) {
+            // Aimed shot at the player.
+            double dx = player.getX() + player.getWidth() / 2.0 - mx;
+            double dy = player.getY() + player.getHeight() / 2.0 - my;
+            double distance = Math.max(1, Math.hypot(dx, dy));
+            double speed = boss.isEnraged() ? 6.2 : 5.0;
+
+            enemyBullets.add(new EnemyBullet(mx, my,
+                    dx / distance * speed, dy / distance * speed,
+                    new Color(255, 90, 50)));
+
+        } else if (pattern == 1) {
+            // Three-way spread.
+            double speed = boss.isEnraged() ? 5.6 : 4.6;
+            for (int i = -1; i <= 1; i++) {
+                double angle = Math.toRadians(90 + i * 24);
+                enemyBullets.add(new EnemyBullet(mx, my,
+                        Math.cos(angle) * speed, Math.sin(angle) * speed,
+                        new Color(255, 150, 60)));
+            }
+        } else {
+            // Drum-beat radial burst across the lower half.
+            int count = boss.isEnraged() ? 11 : 8;
+            double speed = boss.isEnraged() ? 4.8 : 3.9;
+
+            for (int i = 0; i < count; i++) {
+                double angle = Math.toRadians(25 + (130.0 / (count - 1)) * i);
+                enemyBullets.add(new EnemyBullet(mx, my,
+                        Math.cos(angle) * speed, Math.sin(angle) * speed,
+                        new Color(255, 200, 70)));
+            }
+        }
+
+        Sound.bossShoot();
+    }
+
+    private void defeatBoss() {
+        if (boss == null) return;
+
+        double cx = boss.getCenterX();
+        double cy = boss.getCenterY();
+
+        int bonus = 5000 + bossLevel * 2500;
+        score += bonus;
+
+        texts.add(new FloatingText(cx, cy, "+" + bonus, new Color(255, 215, 0)));
+        spawnBossExplosion(cx, cy);
+
+        Sound.bossDefeat();
+        screenShake = 40;
+        flashTimer = 280;
+
+        showToast("TUNG TUNG DEFEATED!  +" + bonus, 3000);
+
+        boss = null;
+        bossActive = false;
+
+        nextBossScore = score + 2200 + bossLevel * 1200;
+        nextBossTime = elapsed + 42000 + bossLevel * 12000;
+
+        if (lives < 5) lives++;
+
+        for (int i = 0; i < 3; i++) {
+            powerUps.add(new PowerUp(180 + i * 220,
+                    150 + random.nextInt(80), randomPowerUpType()));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // DAMAGE / GAME OVER
+    // ------------------------------------------------------------------
 
     private void damagePlayer() {
+        if (state != State.PLAYING || player.isInvulnerable()) return;
+
+        if (player.hasShield()) {
+            player.breakShield();
+            player.setInvulnerable(900);
+            spawnSparks(player.getX() + player.getWidth() / 2.0,
+                    player.getY() + player.getHeight() / 2.0,
+                    18, new Color(120, 255, 180), 4);
+            showToast("SHIELD BROKEN", 900);
+            Sound.shieldBreak();
+            screenShake = 8;
+            return;
+        }
 
         lives--;
+        combo = 0;
+        comboTimer = 0;
+        player.setInvulnerable(1800);
+        screenShake = 18;
+        flashTimer = 120;
+
+        spawnExplosion(player.getX() + player.getWidth() / 2.0,
+                player.getY() + player.getHeight() / 2.0, 22);
+        Sound.playerHit();
 
         if (lives <= 0) {
             endGame();
@@ -275,165 +788,628 @@ public class GamePanel extends JPanel implements ActionListener {
     }
 
     private void endGame() {
-
-        isGameOver = true;
-        timer.stop();
-
-        addScore(playerName, score);
+        state = State.GAME_OVER;
+        toastTimer = 0;
+        bossWarning = 0;
+        Sound.gameOver();
+        submitScore();
     }
 
-    // ---------------- DRAW ----------------
+    private void submitScore() {
+        leaderboard.add(new ScoreEntry(playerName, score));
+        leaderboard.sort(Comparator.comparingInt((ScoreEntry entry) -> entry.score).reversed());
 
-    @Override
-    protected void paintComponent(Graphics g) {
-
-        super.paintComponent(g);
-
-        g.drawImage(backgroundImage.getImage(), 0, 0, 800, 600, this);
-
-        if (isGameOver) {
-
-            g.drawImage(gameOverImage.getImage(), 0, 0, 800, 600, this);
-
-            g.setColor(Color.WHITE);
-            g.setFont(new Font("Arial", Font.BOLD, 30));
-
-            g.drawString("Score: " + score, 50, 200);
-
-            drawLeaderboard(g);
-            return;
+        while (leaderboard.size() > 8) {
+            leaderboard.remove(leaderboard.size() - 1);
         }
 
-        g.drawImage(playerImage.getImage(),
-                player.getX(),
-                player.getY(),
-                player.getWidth(),
-                player.getHeight(),
-                this);
-
-        for (Bullet b : bullets) {
-            g.drawImage(bulletImage.getImage(), b.getX(), b.getY(), 20, 20, this);
-        }
-
-        for (Enemy e : enemies) {
-            g.drawImage(enemyImage.getImage(), e.getX(), e.getY(), 40, 60, this);
-        }
-
-        for (EnemyBullet b : enemyBullets) {
-            g.setColor(Color.YELLOW);
-            g.fillRect(b.getX(), b.getY(), 8, 16);
-        }
-
-        if (boss != null) {
-            g.drawImage(bossImage.getImage(),
-                    boss.getX(),
-                    boss.getY(),
-                    boss.getWidth(),
-                    boss.getHeight(),
-                    this);
-        }
-
-        g.setColor(Color.WHITE);
-        g.drawString("Score: " + score, 10, 20);
-        g.drawString("Lives: " + lives, 10, 40);
-        g.drawString("Time: " + countDown / 1000, 10, 60);
-    }
-
-    // ---------------- LEADERBOARD ----------------
-
-    private void loadLeaderboard() {
-
-        try {
-
-            File f = new File("leaderboard.txt");
-
-            if (!f.exists()) return;
-
-            BufferedReader br = new BufferedReader(new FileReader(f));
-
-            String line;
-
-            while ((line = br.readLine()) != null) {
-
-                String[] p = line.split(" ");
-
-                names.add(p[0]);
-                scores.add(Integer.parseInt(p[1]));
-            }
-
-            br.close();
-
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    private void addScore(String name, int score) {
-
-        names.add(name);
-        scores.add(score);
-
-        for (int i = 0; i < scores.size(); i++) {
-            for (int j = i + 1; j < scores.size(); j++) {
-
-                if (scores.get(j) > scores.get(i)) {
-
-                    int t = scores.get(i);
-                    scores.set(i, scores.get(j));
-                    scores.set(j, t);
-
-                    String tn = names.get(i);
-                    names.set(i, names.get(j));
-                    names.set(j, tn);
-                }
-            }
-        }
-
-        while (scores.size() > 5) {
-            scores.remove(scores.size() - 1);
-            names.remove(names.size() - 1);
-        }
+        highScore = leaderboard.isEmpty() ? score : leaderboard.get(0).score;
+        newHighScore = !leaderboard.isEmpty()
+                && leaderboard.get(0).score == score
+                && leaderboard.get(0).name.equals(playerName);
 
         saveLeaderboard();
     }
 
-    private void saveLeaderboard() {
+    // ------------------------------------------------------------------
+    // EFFECTS
+    // ------------------------------------------------------------------
 
-        try {
+    private void spawnSparks(double x, double y, int count, Color color, double speed) {
+        for (int i = 0; i < count; i++) {
+            double angle = random.nextDouble() * Math.PI * 2;
+            double force = 0.8 + random.nextDouble() * speed;
+            particles.add(new Particle(x, y,
+                    Math.cos(angle) * force, Math.sin(angle) * force,
+                    280 + random.nextInt(260), 2 + random.nextInt(3), color));
+        }
+    }
 
-            FileWriter w = new FileWriter("leaderboard.txt");
+    private void spawnExplosion(double x, double y, int count) {
+        Color[] palette = {
+                new Color(255, 210, 80),
+                new Color(255, 140, 50),
+                new Color(255, 90, 40),
+                new Color(255, 245, 210)
+        };
 
-            for (int i = 0; i < names.size(); i++) {
-                w.write(names.get(i) + " " + scores.get(i) + "\n");
+        for (int i = 0; i < count; i++) {
+            double angle = random.nextDouble() * Math.PI * 2;
+            double force = 1 + random.nextDouble() * 4.5;
+            particles.add(new Particle(x, y,
+                    Math.cos(angle) * force, Math.sin(angle) * force,
+                    350 + random.nextInt(450), 2 + random.nextInt(4),
+                    palette[random.nextInt(palette.length)]));
+        }
+    }
+
+    private void spawnBossExplosion(double x, double y) {
+        for (int i = 0; i < 90; i++) {
+            double angle = random.nextDouble() * Math.PI * 2;
+            double force = 1.5 + random.nextDouble() * 8;
+            particles.add(new Particle(x, y,
+                    Math.cos(angle) * force, Math.sin(angle) * force,
+                    500 + random.nextInt(700), 3 + random.nextInt(5),
+                    random.nextBoolean() ? new Color(255, 160, 50)
+                            : new Color(255, 230, 120)));
+        }
+    }
+
+    private void updateEffects() {
+        for (int i = particles.size() - 1; i >= 0; i--) {
+            Particle particle = particles.get(i);
+            particle.update();
+            if (particle.isDead()) particles.remove(i);
+        }
+
+        for (int i = texts.size() - 1; i >= 0; i--) {
+            FloatingText text = texts.get(i);
+            text.update();
+            if (text.isDead()) texts.remove(i);
+        }
+    }
+
+    private void showToast(String message, int millis) {
+        toastText = message;
+        toastTimer = millis;
+    }
+
+    // ------------------------------------------------------------------
+    // DRAWING
+    // ------------------------------------------------------------------
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        super.paintComponent(graphics);
+
+        Graphics2D g = (Graphics2D) graphics.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                RenderingHints.VALUE_ANTIALIAS_ON);
+
+        drawBackground(g);
+
+        if (state != State.MENU) {
+            Graphics2D world = (Graphics2D) g.create();
+            if (screenShake > 0) {
+                int shakeX = (int) ((random.nextDouble() - 0.5) * screenShake);
+                int shakeY = (int) ((random.nextDouble() - 0.5) * screenShake);
+                world.translate(shakeX, shakeY);
             }
 
-            w.close();
+            drawWorld(world);
+            world.dispose();
+        }
 
-        } catch (Exception e) {
-            e.printStackTrace();
+        if (state == State.MENU) {
+            drawMenu(g);
+        } else {
+            if (state == State.PLAYING || state == State.PAUSED) {
+                drawHud(g);
+                drawBossBar(g);
+            }
+
+            if (state == State.PAUSED) {
+                drawPause(g);
+            } else if (state == State.GAME_OVER) {
+                drawGameOver(g);
+            }
+        }
+
+        if (bossWarning > 0 && state == State.PLAYING) {
+            drawWarning(g);
+        }
+
+        drawToast(g);
+
+        if (flashTimer > 0) {
+            g.setColor(new Color(255, 60, 60,
+                    Math.min(120, flashTimer)));
+            g.fillRect(0, 0, WIDTH, HEIGHT);
+        }
+
+        g.dispose();
+    }
+
+    private void drawBackground(Graphics2D g) {
+        if (backgroundScaled != null) {
+            g.drawImage(backgroundScaled, 0, 0, null);
+        } else {
+            g.setPaint(new GradientPaint(0, 0, new Color(5, 8, 25),
+                    0, HEIGHT, new Color(28, 6, 48)));
+            g.fillRect(0, 0, WIDTH, HEIGHT);
+        }
+
+        g.setColor(new Color(2, 4, 14, 80));
+        g.fillRect(0, 0, WIDTH, HEIGHT);
+
+        for (Star star : stars) {
+            g.setColor(new Color(255, 255, 255, star.alpha));
+            g.fillRect((int) star.x, (int) star.y, star.size, star.size);
         }
     }
 
-    private void drawLeaderboard(Graphics g) {
+    private void drawWorld(Graphics2D g) {
+        for (PowerUp powerUp : powerUps) {
+            powerUp.draw(g);
+        }
+
+        for (Enemy enemy : enemies) {
+            drawEnemy(g, enemy);
+        }
+
+        drawBoss(g);
+
+        for (Bullet bullet : bullets) {
+            bullet.draw(g);
+        }
+
+        for (EnemyBullet bullet : enemyBullets) {
+            bullet.draw(g);
+        }
+
+        drawPlayer(g);
+
+        for (Particle particle : particles) {
+            particle.draw(g);
+        }
+
+        for (FloatingText text : texts) {
+            text.draw(g);
+        }
+    }
+
+    private void drawEnemy(Graphics2D g, Enemy enemy) {
+        int x = enemy.getX();
+        int y = enemy.getY();
+        int w = enemy.getWidth();
+        int h = enemy.getHeight();
+
+        Color accent;
+        switch (enemy.getType()) {
+            case Enemy.TYPE_DIVER:
+                accent = new Color(90, 220, 255);
+                break;
+            case Enemy.TYPE_TANK:
+                accent = new Color(255, 170, 60);
+                break;
+            default:
+                accent = new Color(255, 90, 90);
+                break;
+        }
+
+        g.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 35));
+        g.fillOval(x - 5, y - 5, w + 10, h + 10);
+
+        if (enemySprite.isLoaded()) {
+            g.drawImage(enemySprite.getImage(), x, y, w, h, null);
+        } else {
+            g.setColor(accent);
+            g.fillRoundRect(x, y, w, h, 10, 10);
+        }
+
+        if (enemy.isFlashing()) {
+            g.setColor(new Color(255, 255, 255, 170));
+            g.fillRoundRect(x, y, w, h, 10, 10);
+        }
+
+        if (enemy.getType() == Enemy.TYPE_TANK && enemy.getHp() < enemy.getMaxHp()) {
+            int barWidth = w - 8;
+            g.setColor(new Color(40, 0, 0, 180));
+            g.fillRect(x + 4, y - 8, barWidth, 4);
+            g.setColor(new Color(255, 190, 70));
+            g.fillRect(x + 4, y - 8,
+                    (int) (barWidth * enemy.getHp() / (double) enemy.getMaxHp()), 4);
+        }
+    }
+
+    private void drawBoss(Graphics2D g) {
+        if (boss == null) return;
+
+        int x = boss.getX();
+        int y = boss.getY();
+        int w = boss.getWidth();
+        int h = boss.getHeight();
+
+        int glowAlpha = boss.isEnraged() ? 75 : 40;
+        Color glow = boss.isEnraged()
+                ? new Color(255, 60, 30, glowAlpha)
+                : new Color(255, 140, 50, glowAlpha);
+        g.setColor(glow);
+        g.fillOval(x - 24, y - 24, w + 48, h + 48);
+
+        if (bossSprite.isLoaded()) {
+            g.drawImage(bossSprite.getImage(), x, y, w, h, null);
+        } else {
+            g.setColor(new Color(255, 150, 60));
+            g.fillRoundRect(x + 30, y + 30, w - 60, h - 60, 24, 24);
+        }
+
+        if (boss.isFlashing()) {
+            g.setColor(new Color(255, 255, 255, 110));
+            g.fillOval(x + 20, y + 20, w - 40, h - 40);
+        }
+    }
+
+    private void drawPlayer(Graphics2D g) {
+        if (player.isInvulnerable() && (elapsed / 80) % 2 == 0) {
+            return;
+        }
+
+        int x = player.getX();
+        int y = player.getY();
+        int w = player.getWidth();
+        int h = player.getHeight();
+
+        g.setColor(new Color(90, 220, 255, 40));
+        g.fillOval(x - 6, y - 6, w + 12, h + 12);
+
+        if (playerSprite.isLoaded()) {
+            g.drawImage(playerSprite.getImage(), x, y, w, h, null);
+        } else {
+            int[] xs = {x + w / 2, x, x + w};
+            int[] ys = {y, y + h, y + h};
+            g.setColor(new Color(120, 240, 255));
+            g.fillPolygon(xs, ys, 3);
+        }
+
+        if (player.hasShield()) {
+            int pulse = (int) (4 + Math.sin(menuBlink / 160.0) * 3);
+            g.setColor(new Color(110, 255, 170, 150));
+            g.setStroke(new BasicStroke(2f));
+            g.drawOval(x - pulse, y - pulse, w + pulse * 2, h + pulse * 2);
+            g.setColor(new Color(110, 255, 170, 35));
+            g.fillOval(x - pulse, y - pulse, w + pulse * 2, h + pulse * 2);
+        }
+    }
+
+    private void drawHud(Graphics2D g) {
+        g.setColor(new Color(3, 7, 18, 195));
+        g.fillRect(0, 0, WIDTH, 58);
+        g.setColor(new Color(120, 200, 255, 40));
+        g.drawLine(0, 58, WIDTH, 58);
+
+        g.setFont(new Font("Arial", Font.BOLD, 18));
+        g.setColor(Color.WHITE);
+        g.drawString("SCORE " + String.format("%06d", score), 16, 24);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 12));
+        g.setColor(new Color(150, 195, 255));
+        g.drawString("BEST " + highScore, 16, 44);
+
+        g.setFont(new Font("Arial", Font.BOLD, 16));
+        g.setColor(new Color(170, 220, 255));
+        drawCentered(g, "WAVE " + wave, 24);
+
+        int multiplier = getMultiplier();
+        if (multiplier > 1) {
+            g.setFont(new Font("Arial", Font.BOLD, 14));
+            g.setColor(new Color(255, 215, 90));
+            drawCentered(g, "COMBO x" + multiplier, 44);
+        }
+
+        g.setFont(new Font("Arial", Font.PLAIN, 11));
+        g.setColor(new Color(160, 170, 190));
+        g.drawString(Sound.isEnabled() ? "M: SOUND ON" : "M: SOUND OFF", WIDTH - 104, 18);
+
+        // Lives as little ships.
+        g.setFont(new Font("Arial", Font.PLAIN, 11));
+        g.setColor(new Color(175, 190, 210));
+        g.drawString("LIVES", WIDTH - 104, 40);
+
+        for (int i = 0; i < lives; i++) {
+            int lx = WIDTH - 66 + i * 14;
+            int ly = 31;
+            int[] xs = {lx + 5, lx, lx + 10};
+            int[] ys = {ly, ly + 10, ly + 10};
+            g.setColor(new Color(120, 240, 255));
+            g.fillPolygon(xs, ys, 3);
+        }
+
+        drawPowerUpBars(g);
+    }
+
+    private void drawPowerUpBars(Graphics2D g) {
+        int y = HEIGHT - 22;
+        int x = 14;
+
+        if (player.isRapid()) {
+            drawTimerBar(g, "RAPID", player.getRapidTimer() / 8000f,
+                    new Color(80, 220, 255), x, y);
+            x += 118;
+        }
+        if (player.isTriple()) {
+            drawTimerBar(g, "TRIPLE", player.getTripleTimer() / 8000f,
+                    new Color(255, 210, 70), x, y);
+            x += 118;
+        }
+        if (player.hasShield()) {
+            drawTimerBar(g, "SHIELD", player.getShieldTimer() / 12000f,
+                    new Color(120, 255, 170), x, y);
+        }
+    }
+
+    private void drawTimerBar(Graphics2D g, String label, float fraction,
+                              Color color, int x, int y) {
+        g.setFont(new Font("Arial", Font.BOLD, 10));
+        g.setColor(color);
+        g.drawString(label, x, y - 5);
+
+        g.setColor(new Color(20, 26, 42, 190));
+        g.fillRoundRect(x, y - 1, 100, 7, 6, 6);
+
+        g.setColor(color);
+        g.fillRoundRect(x, y - 1,
+                Math.max(0, (int) (100 * Math.min(1f, fraction))), 7, 6, 6);
+    }
+
+    private void drawBossBar(Graphics2D g) {
+        if (boss == null) return;
+
+        int barWidth = 430;
+        int x = (WIDTH - barWidth) / 2;
+        int y = 72;
+
+        g.setColor(new Color(5, 5, 12, 180));
+        g.fillRoundRect(x - 8, y - 20, barWidth + 16, 44, 14, 14);
+
+        g.setFont(new Font("Arial", Font.BOLD, 13));
+        g.setColor(new Color(255, 190, 90));
+        g.drawString(Boss.NAME + "   LV " + boss.getLevel(), x, y - 5);
+
+        if (boss.isEnraged()) {
+            boolean on = (elapsed / 180) % 2 == 0;
+            g.setColor(on ? new Color(255, 80, 60) : new Color(160, 40, 30));
+            g.drawString("ENRAGED", x + barWidth - 70, y - 5);
+        }
+
+        g.setColor(new Color(50, 8, 8));
+        g.fillRoundRect(x, y + 3, barWidth, 12, 8, 8);
+
+        int fill = (int) (barWidth * boss.getHealthRatio());
+        if (fill > 0) {
+            GradientPaint gradient = new GradientPaint(
+                    x, 0, new Color(255, 70, 40),
+                    x + barWidth, 0, new Color(255, 220, 80));
+            g.setPaint(gradient);
+            g.fillRoundRect(x, y + 3, fill, 12, 8, 8);
+            g.setPaint(Color.WHITE);
+        }
+    }
+
+    private void drawWarning(Graphics2D g) {
+        boolean on = (bossWarning / 200) % 2 == 0;
+        int alpha = on ? 110 : 50;
+
+        g.setColor(new Color(140, 0, 0, alpha));
+        g.fillRect(0, 0, WIDTH, HEIGHT);
+
+        g.setColor(new Color(255, 70, 50));
+        g.setFont(new Font("Arial", Font.BOLD, 54));
+        drawCentered(g, "WARNING", 270);
+
+        g.setColor(new Color(255, 210, 120));
+        g.setFont(new Font("Arial", Font.BOLD, 22));
+        drawCentered(g, "TUNG TUNG TUNG SAHUR APPROACHES", 315);
+    }
+
+    private void drawToast(Graphics2D g) {
+        if (toastTimer <= 0 || toastText.isEmpty()) return;
+
+        float alpha = Math.min(1f, toastTimer / 350f);
+        int value = (int) (alpha * 255);
+
+        g.setFont(new Font("Arial", Font.BOLD, 22));
+        FontMetrics metrics = g.getFontMetrics();
+        int x = (WIDTH - metrics.stringWidth(toastText)) / 2;
+
+        g.setColor(new Color(0, 0, 0, Math.min(180, value)));
+        g.drawString(toastText, x + 2, 132 + 2);
+
+        g.setColor(new Color(255, 230, 140, value));
+        g.drawString(toastText, x, 132);
+    }
+
+    private void drawMenu(Graphics2D g) {
+        g.setColor(new Color(0, 0, 10, 185));
+        g.fillRect(0, 0, WIDTH, HEIGHT);
+
+        g.setFont(new Font("Arial", Font.BOLD, 62));
+        g.setColor(Color.WHITE);
+        drawCentered(g, "SPACE INVADERS", 105);
 
         g.setFont(new Font("Arial", Font.BOLD, 20));
-        g.setColor(Color.CYAN);
+        g.setColor(new Color(255, 170, 70));
+        drawCentered(g, "T U N G   T U N G   T U N G   S A H U R   E D I T I O N", 142);
 
-        g.drawString("LEADERBOARD:", 500, 150);
+        // Boss portrait.
+        if (bossSprite.isLoaded()) {
+            int size = 180;
+            int bx = 560;
+            int by = 185;
+            g.setColor(new Color(255, 140, 50, 45));
+            g.fillOval(bx - 18, by - 18, size + 36, size + 36);
+            g.drawImage(bossSprite.getImage(), bx, by, size, size, null);
+        }
 
-        for (int i = 0; i < names.size(); i++) {
+        g.setFont(new Font("Arial", Font.BOLD, 15));
+        g.setColor(new Color(120, 220, 255));
+        g.drawString("HOW TO PLAY", 60, 210);
 
-            g.drawString(
-                    (i + 1) + ". " + names.get(i) + " - " + scores.get(i),
-                    500,
-                    180 + i * 25
-            );
+        g.setFont(new Font("Arial", Font.PLAIN, 14));
+        g.setColor(new Color(225, 232, 245));
+        g.drawString("A / D  or  \u2190 / \u2192   move", 60, 240);
+        g.drawString("SPACE   fire", 60, 262);
+        g.drawString("P / ESC   pause", 60, 284);
+        g.drawString("M   mute (during play)", 60, 306);
+
+        g.setColor(new Color(255, 210, 120));
+        g.drawString("Collect R, T, S and + drops.", 60, 338);
+        g.drawString("Survive the waves, then beat", 60, 358);
+        g.drawString("Tung Tung Tung Sahur to continue.", 60, 378);
+
+        g.setColor(new Color(180, 220, 255));
+        g.setFont(new Font("Arial", Font.BOLD, 15));
+        g.drawString("PILOT: " + playerName
+                        + (((menuBlink / 500) % 2 == 0) ? "_" : ""),
+                60, 420);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 11));
+        g.setColor(new Color(130, 140, 160));
+        g.drawString("Type a name (max 10) before launching.", 60, 440);
+
+        boolean blink = (menuBlink / 450) % 2 == 0;
+        g.setFont(new Font("Arial", Font.BOLD, 23));
+        g.setColor(blink ? new Color(90, 250, 200) : new Color(40, 150, 130));
+        g.drawString("PRESS ENTER TO LAUNCH", 60, 490);
+
+        g.setFont(new Font("Arial", Font.BOLD, 14));
+        g.setColor(new Color(255, 190, 90));
+        g.drawString("TOP PILOTS", 560, 410);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 13));
+        g.setColor(new Color(220, 228, 240));
+        if (leaderboard.isEmpty()) {
+            g.drawString("No flights logged yet.", 560, 435);
+        } else {
+            int count = Math.min(5, leaderboard.size());
+            for (int i = 0; i < count; i++) {
+                ScoreEntry entry = leaderboard.get(i);
+                g.drawString((i + 1) + ". " + entry.name + "   " + entry.score,
+                        560, 435 + i * 20);
+            }
+        }
+
+        g.setFont(new Font("Arial", Font.PLAIN, 11));
+        g.setColor(new Color(120, 130, 150));
+        g.drawString(Sound.isEnabled() ? "Sound: on (M)" : "Sound: off (M)",
+                560, 555);
+        g.drawString("v2.0", 745, 580);
+    }
+
+    private void drawPause(Graphics2D g) {
+        g.setColor(new Color(0, 0, 0, 165));
+        g.fillRect(0, 0, WIDTH, HEIGHT);
+
+        g.setFont(new Font("Arial", Font.BOLD, 52));
+        g.setColor(Color.WHITE);
+        drawCentered(g, "PAUSED", 280);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 17));
+        g.setColor(new Color(190, 210, 235));
+        drawCentered(g, "P / ESC / ENTER  \u2014  RESUME", 325);
+        g.setColor(new Color(150, 165, 190));
+        drawCentered(g, "Q  \u2014  QUIT TO MENU", 355);
+    }
+
+    private void drawGameOver(Graphics2D g) {
+        g.setColor(new Color(0, 0, 8, 205));
+        g.fillRect(0, 0, WIDTH, HEIGHT);
+
+        g.setFont(new Font("Arial", Font.BOLD, 58));
+        g.setColor(new Color(255, 70, 60));
+        drawCentered(g, "GAME OVER", 145);
+
+        g.setFont(new Font("Arial", Font.BOLD, 24));
+        g.setColor(Color.WHITE);
+        drawCentered(g, "SCORE  " + score, 205);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 16));
+        g.setColor(new Color(160, 200, 255));
+        drawCentered(g, "BEST  " + highScore, 235);
+
+        if (newHighScore) {
+            boolean on = (menuBlink / 300) % 2 == 0;
+            g.setFont(new Font("Arial", Font.BOLD, 20));
+            g.setColor(on ? new Color(255, 220, 80) : new Color(160, 120, 20));
+            drawCentered(g, "NEW HIGH SCORE!", 270);
+        }
+
+        g.setFont(new Font("Arial", Font.BOLD, 15));
+        g.setColor(new Color(255, 190, 90));
+        drawCentered(g, "TOP PILOTS", 315);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 14));
+        g.setColor(new Color(225, 232, 245));
+        int count = Math.min(5, leaderboard.size());
+        for (int i = 0; i < count; i++) {
+            ScoreEntry entry = leaderboard.get(i);
+            drawCentered(g, (i + 1) + ". " + entry.name + "   " + entry.score,
+                    345 + i * 22);
+        }
+
+        boolean blink = (menuBlink / 450) % 2 == 0;
+        g.setFont(new Font("Arial", Font.BOLD, 19));
+        g.setColor(blink ? new Color(90, 250, 200) : new Color(40, 150, 130));
+        drawCentered(g, "ENTER  \u2014  MENU        R  \u2014  RETRY", 505);
+    }
+
+    private void drawCentered(Graphics2D g, String text, int y) {
+        FontMetrics metrics = g.getFontMetrics();
+        g.drawString(text, (WIDTH - metrics.stringWidth(text)) / 2, y);
+    }
+
+    // ------------------------------------------------------------------
+    // LEADERBOARD
+    // ------------------------------------------------------------------
+
+    private void loadLeaderboard() {
+        File file = new File("leaderboard.txt");
+        if (!file.isFile()) return;
+
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty()) continue;
+
+                int split = line.lastIndexOf(' ');
+                if (split <= 0 || split >= line.length() - 1) continue;
+
+                String name = line.substring(0, split).trim();
+                try {
+                    int value = Integer.parseInt(line.substring(split + 1).trim());
+                    leaderboard.add(new ScoreEntry(name, value));
+                } catch (NumberFormatException ignored) {
+                    // Skip malformed rows instead of crashing the game.
+                }
+            }
+        } catch (IOException ignored) {
+            // A missing or unreadable leaderboard is not fatal.
+        }
+
+        leaderboard.sort(Comparator.comparingInt((ScoreEntry entry) -> entry.score).reversed());
+        while (leaderboard.size() > 8) {
+            leaderboard.remove(leaderboard.size() - 1);
         }
     }
 
-    // ---------------- UTIL ----------------
-
-    public int ranNum(int min, int max) {
-        return (int) (Math.random() * (max - min + 1)) + min;
+    private void saveLeaderboard() {
+        try (FileWriter writer = new FileWriter("leaderboard.txt")) {
+            for (ScoreEntry entry : leaderboard) {
+                writer.write(entry.name + " " + entry.score + "\n");
+            }
+        } catch (IOException ignored) {
+            // Scores are best-effort; never interrupt gameplay for this.
+        }
     }
 }

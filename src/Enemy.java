@@ -1,82 +1,147 @@
-import java.awt.Color;
-import java.awt.Graphics;
 import java.awt.Rectangle;
 
+/**
+ * A descending invader. Three flavours keep the waves interesting:
+ * grunts drift, divers weave, and tanks soak up several hits.
+ */
 public class Enemy {
-    private int x, y;
-    private int width = 40;
-    private int height = 60;
-    private boolean isAlive;
-    private int travelTotal;
-    private int travelProgress;
-    private boolean travelRight;
 
-    public Enemy(int startX, int startY){
+    public static final int TYPE_GRUNT = 0;
+    public static final int TYPE_DIVER = 1;
+    public static final int TYPE_TANK = 2;
+
+    private double x;
+    private double y;
+
+    private int width;
+    private int height;
+
+    private final int type;
+    private int hp;
+    private final int maxHp;
+    private final int points;
+    private final double speed;
+
+    private double age = 0;
+    private double driftDirection;
+    private int flash = 0;
+
+    private boolean alive = true;
+
+    public Enemy(int startX, int startY) {
+        this(startX, startY, TYPE_GRUNT);
+    }
+
+    public Enemy(int startX, int startY, int type) {
         this.x = startX;
         this.y = startY;
-        getDirectionAndDistance();
-        travelProgress = 0;
-        isAlive=true;
+        this.type = type;
+
+        switch (type) {
+            case TYPE_DIVER:
+                width = 32;
+                height = 42;
+                hp = 1;
+                points = 150;
+                speed = 2.6;
+                break;
+            case TYPE_TANK:
+                width = 52;
+                height = 60;
+                hp = 4;
+                points = 350;
+                speed = 1.1;
+                break;
+            default:
+                width = 38;
+                height = 50;
+                hp = 1;
+                points = 100;
+                speed = 1.7;
+                break;
+        }
+
+        maxHp = hp;
+        driftDirection = Math.random() < 0.5 ? -1 : 1;
     }
 
-    public int ranNum(int min, int max){
-        return (int) (Math.random()*(max-min + 1))+min;
-    }
+    public void update() {
+        age += 16;
+        if (flash > 0) flash -= 16;
 
-    public void draw(Graphics g){
-        if(isAlive){
-            g.setColor(Color.red);
-            g.fillRect(x,y,width,height);
+        y += speed;
+
+        if (type == TYPE_DIVER) {
+            x += Math.sin(age / 220.0) * 2.6;
+        } else {
+            x += driftDirection * 0.35;
+        }
+
+        if (x < 8) {
+            x = 8;
+            driftDirection = 1;
+        }
+        if (x + width > 792) {
+            x = 792 - width;
+            driftDirection = -1;
         }
     }
-    public void moveDownAndReverse(){
-        if(y>=150&&y<=200){
-            if(travelProgress<travelTotal){
-                if(travelRight){
-                    travelProgress+=4;
-                    x+=4;
-                }else{
-                    travelProgress+=4;
-                    x-=4;
-                }
-            }else{
-                y+=2;
-            }
-        }else{
-            y+=2;
-        }
-    }
-    public void getDirectionAndDistance(){
-        int temp = ranNum(1,6);
 
-        if(temp==1){
-            travelTotal = ranNum(0,x);
-            travelRight = false;
-        }else{
-            travelTotal = ranNum(0,800-x-width);
-            travelRight = true;
+    public void hit(int damage) {
+        hp -= damage;
+        flash = 110;
+        if (hp <= 0) {
+            hp = 0;
+            alive = false;
         }
     }
 
-    public boolean checkLost(){
-        return y==600;
-    }
-    public void setAlive(boolean state){
-        isAlive = state;
-    }
-    public boolean isAlive(){
-        return isAlive;
+    public boolean isFlashing() {
+        return flash > 0;
     }
 
-    public int getWidth(){
+    public void setAlive(boolean state) {
+        alive = state;
+        if (!state) hp = 0;
+    }
+
+    public boolean isAlive() {
+        return alive && hp > 0;
+    }
+
+    public int getType() {
+        return type;
+    }
+
+    public int getPoints() {
+        return points;
+    }
+
+    public int getMaxHp() {
+        return maxHp;
+    }
+
+    public int getHp() {
+        return hp;
+    }
+
+    public int getWidth() {
         return width;
     }
-    public int getHeight(){
+
+    public int getHeight() {
         return height;
     }
-    public int getX(){return x;}
-    public int getY(){return y;}
-    public Rectangle getBounds(){
-        return new Rectangle(x,y,width,height);
+
+    public int getX() {
+        return (int) x;
+    }
+
+    public int getY() {
+        return (int) y;
+    }
+
+    public Rectangle getBounds() {
+        return new Rectangle((int) x, (int) y, width, height);
     }
 }

@@ -1,37 +1,71 @@
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
 
+/**
+ * A hostile projectile. Supports a velocity vector so the boss can fire aimed
+ * shots and radial "drum beat" bursts as well as simple downward shots.
+ */
 public class EnemyBullet {
 
-    private int x;
-    private int y;
+    private double x;
+    private double y;
+    private double vx;
+    private double vy;
 
-    private int width = 8;
-    private int height = 16;
+    private final int width = 10;
+    private final int height = 10;
 
-    private int speed = 4;
+    private final Color color;
 
-    public EnemyBullet(int x, int y){
+    public EnemyBullet(int x, int y) {
+        this(x, y, 0, 4.5, new Color(255, 90, 60));
+    }
+
+    public EnemyBullet(double x, double y, double vx, double vy, Color color) {
         this.x = x;
         this.y = y;
+        this.vx = vx;
+        this.vy = vy;
+        this.color = color;
     }
 
-    public void moveDown(){
-        y += speed;
+    public void update() {
+        x += vx;
+        y += vy;
     }
 
-    public boolean isOffScreen(){
-        return y > 600;
+    public void moveDown() {
+        y += 4.5;
     }
 
-    public Rectangle getBounds(){
-        return new Rectangle(x,y,width,height);
+    public boolean isOffScreen() {
+        return y > 640 || y < -60 || x < -60 || x > 860;
     }
 
-    public int getX(){
-        return x;
+    public void draw(Graphics2D g) {
+        int ix = (int) x;
+        int iy = (int) y;
+
+        g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 55));
+        g.fillOval(ix - 7, iy - 7, width + 14, height + 14);
+
+        g.setColor(color);
+        g.fillOval(ix - 2, iy - 2, width + 4, height + 4);
+
+        g.setColor(new Color(255, 240, 210));
+        g.fillOval(ix + 2, iy + 2, width - 4, height - 4);
     }
 
-    public int getY(){
-        return y;
+    public int getX() {
+        return (int) x;
+    }
+
+    public int getY() {
+        return (int) y;
+    }
+
+    public Rectangle getBounds() {
+        return new Rectangle((int) x - 3, (int) y - 3, width + 6, height + 6);
     }
 }

@@ -1,18 +1,28 @@
 import javax.swing.JFrame;
-import javax.swing.JPanel;
-import java.awt.Color;
-import java.awt.Dimension;
-import java.awt.Graphics;
-public class SpaceInvaders {
-    public static void main(String[] args) {
-        JFrame frame = new JFrame("Space Invaders");
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+import javax.swing.SwingUtilities;
 
-        GamePanel panel = new GamePanel();
-        frame.add(panel);
-        frame.pack();
-        frame.setResizable(false);
-        frame.setLocationRelativeTo(null);
-        frame.setVisible(true);
+import java.awt.Image;
+
+public class SpaceInvaders {
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            JFrame frame = new JFrame("Space Invaders \u2014 Tung Tung Tung Sahur Edition");
+            frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+
+            GamePanel panel = new GamePanel();
+            frame.add(panel);
+            frame.pack();
+            frame.setResizable(false);
+            frame.setLocationRelativeTo(null);
+
+            Image icon = new Sprite("Tung-Tung-Tung-Sahur-Transparent-HQ.png").getImage();
+            if (icon != null) {
+                frame.setIconImage(icon);
+            }
+
+            frame.setVisible(true);
+            panel.requestFocusInWindow();
+        });
     }
 }
