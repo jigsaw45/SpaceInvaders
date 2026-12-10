@@ -8,12 +8,15 @@ public class Player {
 
     private final int width = 48;
     private final int height = 44;
-    private final int speed = 7;
+    private final int speed = 8;
 
     private int rapidTimer = 0;
     private int tripleTimer = 0;
     private int shieldTimer = 0;
     private int invulnerableTimer = 0;
+
+    private double speedMultiplier = 1.0;
+    private double cooldownMultiplier = 1.0;
 
     public Player(int startX, int startY) {
         x = startX;
@@ -37,15 +40,28 @@ public class Player {
     }
 
     public void moveLeft() {
-        if (x > 8) x -= speed;
+        if (x > 8) x -= getStep();
     }
 
     public void moveRight() {
-        if (x + width < 792) x += speed;
+        if (x + width < 792) x += getStep();
+    }
+
+    private int getStep() {
+        return Math.max(1, (int) Math.round(speed * speedMultiplier));
     }
 
     public int getShootCooldown() {
-        return isRapid() ? 90 : 215;
+        int base = isRapid() ? 85 : 190;
+        return Math.max(45, (int) Math.round(base * cooldownMultiplier));
+    }
+
+    public void setSpeedMultiplier(double multiplier) {
+        speedMultiplier = Math.max(0.5, Math.min(2.0, multiplier));
+    }
+
+    public void setCooldownMultiplier(double multiplier) {
+        cooldownMultiplier = Math.max(0.4, Math.min(1.5, multiplier));
     }
 
     public boolean isRapid() {

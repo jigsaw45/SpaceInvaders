@@ -35,14 +35,14 @@ public class Boss {
     public Boss(int level) {
         this.level = level;
 
-        maxHealth = 55 + (level - 1) * 35;
+        maxHealth = 45 + (level - 1) * 40;
         health = maxHealth;
 
         x = 400 - width / 2.0;
         y = -height;
 
         direction = Math.random() < 0.5 ? -1 : 1;
-        sweepSpeed = 1.9 + level * 0.35;
+        sweepSpeed = 1.6 + level * 0.30;
     }
 
     public void update() {
@@ -74,7 +74,9 @@ public class Boss {
     }
 
     public boolean canFire() {
-        return !entering && fireTimer >= (enraged ? 640 : 1150);
+        int interval = enraged ? 720 : 1350;
+        interval = Math.max(enraged ? 500 : 900, interval - level * 50);
+        return !entering && fireTimer >= interval;
     }
 
     public void resetFireTimer() {
@@ -88,7 +90,7 @@ public class Boss {
         if (health < 0) health = 0;
         hitFlash = 110;
 
-        if (!enraged && health <= maxHealth * 0.4) {
+        if (!enraged && health <= maxHealth * 0.35) {
             enraged = true;
         }
     }

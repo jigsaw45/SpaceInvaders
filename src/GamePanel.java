@@ -34,7 +34,7 @@ public class GamePanel extends JPanel implements ActionListener {
     public static final int HEIGHT = 600;
 
     private enum State {
-        MENU, PLAYING, PAUSED, GAME_OVER
+        MENU, PLAYING, PAUSED, GAME_OVER, SHOP
     }
 
     private static class ScoreEntry {
@@ -112,6 +112,30 @@ public class GamePanel extends JPanel implements ActionListener {
 
     private String playerName = "PLAYER";
 
+    private final MetaProgress meta = new MetaProgress();
+    private final Sprite[] shopIcons = new Sprite[MetaProgress.ITEM_COUNT];
+
+    private int shopSelection;
+    private int shopMessageTimer;
+    private String shopMessage = "";
+
+    private int bossesDefeated;
+    private int coinsEarnedThisRun;
+    private boolean plotArmorUsed;
+    private boolean minuteOneShown;
+    private boolean minuteThreeShown;
+    private boolean minuteFiveShown;
+
+    private double bossDamageCarry;
+    private double bossDamageMultiplier = 1;
+    private double coinMultiplier = 1;
+    private double dropChanceBonus;
+
+    private double baseSpeedMultiplier = 1;
+    private double baseCooldownMultiplier = 1;
+    private double runSpeedScale = 1;
+    private double runCooldownScale = 1;
+
     private Sprite backgroundSprite;
     private Sprite playerSprite;
     private Sprite enemySprite;
@@ -133,6 +157,7 @@ public class GamePanel extends JPanel implements ActionListener {
         loadSprites();
         loadLeaderboard();
         highScore = leaderboard.isEmpty() ? 0 : leaderboard.get(0).score;
+        highScore = Math.max(highScore, meta.getBestScore());
 
         for (int i = 0; i < 90; i++) {
             stars.add(new Star(random));
@@ -180,6 +205,13 @@ public class GamePanel extends JPanel implements ActionListener {
         enemySprite = new Sprite("download-removebg-preview.png");
         bossSprite = new Sprite("Tung-Tung-Tung-Sahur-Transparent-HQ.png");
 
+        for (int i = 0; i < MetaProgress.ITEM_COUNT; i++) {
+            File iconFile = new File(MetaProgress.iconPath(i));
+            if (iconFile.isFile()) {
+                shopIcons[i] = new Sprite(MetaProgress.iconPath(i));
+            }
+        }
+
         if (backgroundSprite.isLoaded()) {
             backgroundScaled = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = backgroundScaled.createGraphics();
@@ -197,10 +229,17 @@ public class GamePanel extends JPanel implements ActionListener {
             return;
         }
 
+        if (state == State.SHOP) {
+            handleShopKey(key);
+            return;
+        }
+
         switch (state) {
             case MENU:
                 if (key == KeyEvent.VK_ENTER) {
                     startGame();
+                } else if (key == KeyEvent.VK_TAB) {
+                    openShop();
                 } else if (key == KeyEvent.VK_BACK_SPACE && playerName.length() > 0) {
                     playerName = playerName.substring(0, playerName.length() - 1);
                 }
@@ -232,8 +271,49 @@ public class GamePanel extends JPanel implements ActionListener {
                     state = State.MENU;
                 } else if (key == KeyEvent.VK_R) {
                     startGame();
+                } else if (key == KeyEvent.VK_TAB) {
+                    openShop();
                 }
                 break;
+        }
+    }
+
+    private void openShop() {
+        state = State.SHOP;
+        shopMessage = "";
+        shopMessageTimer = 0;
+        requestFocusInWindow();
+    }
+
+    private void handleShopKey(int key) {
+        int last = MetaProgress.ITEM_COUNT - 1;
+
+        if (key == KeyEvent.VK_UP || key == KeyEvent.VK_W) {
+            shopSelection = shopSelection == 0 ? last : shopSelection - 1;
+            shopMessageTimer = 0;
+        } else if (key == KeyEvent.VK_DOWN || key == KeyEvent.VK_S) {
+            shopSelection = shopSelection == last ? 0 : shopSelection + 1;
+            shopMessageTimer = 0;
+        } else if (key == KeyEvent.VK_ENTER) {
+            int item = shopSelection;
+            if (meta.isMaxed(item)) {
+                shopMessage = "ALREADY MAXED";
+                shopMessageTimer = 1600;
+                Sound.enemyHit();
+            } else if (meta.getCoins() < meta.getCost(item)) {
+                shopMessage = "NOT ENOUGH MEME COINS";
+                shopMessageTimer = 1600;
+                Sound.enemyHit();
+            } else {
+                int cost = meta.getCost(item);
+                if (meta.buy(item)) {
+                    shopMessage = "BOUGHT " + MetaProgress.NAMES[item] + "  -" + cost;
+                    shopMessageTimer = 2000;
+                    Sound.powerUp();
+                }
+            }
+        } else if (key == KeyEvent.VK_ESCAPE || key == KeyEvent.VK_TAB) {
+            state = State.MENU;
         }
     }
 
@@ -244,11 +324,36 @@ public class GamePanel extends JPanel implements ActionListener {
     private void startGame() {
         resetWorld();
         playerName = playerName.trim().isEmpty() ? "PLAYER" : playerName.trim();
+
+        player.setSpeedMultiplier(meta.getMoveSpeedMultiplier());
+        player.setCooldownMultiplier(meta.getFireCooldownMultiplier());
+
+        baseSpeedMultiplier = meta.getMoveSpeedMultiplier();
+        baseCooldownMultiplier = meta.getFireCooldownMultiplier();
+        runSpeedScale = 1;
+        runCooldownScale = 1;
+        applyRunScaling();
+
+        lives = meta.getStartingLives();
+        player.grantShield(meta.getStartingShieldMillis());
+
+        bossDamageMultiplier = meta.getBossDamageMultiplier();
+        coinMultiplier = meta.getCoinMultiplier();
+        dropChanceBonus = meta.getDropChanceBonus();
+
         movingLeft = false;
         movingRight = false;
         shooting = false;
         state = State.PLAYING;
-        showToast("WAVE 1", 1400);
+
+        if (meta.startsWithPowerUp()) {
+            int type = random.nextInt(3);
+            applyPowerUp(new PowerUp(player.getX(), player.getY(), type));
+            showToast("LUCKY LOADOUT: " + new PowerUp(0, 0, type).getName(), 1800);
+        } else {
+            showToast("WAVE 1", 1400);
+        }
+
         Sound.wave();
         requestFocusInWindow();
     }
@@ -267,11 +372,11 @@ public class GamePanel extends JPanel implements ActionListener {
         bossActive = false;
         bossLevel = 0;
         bossWarning = 0;
-        nextBossScore = 1000;
-        nextBossTime = 35000;
+        nextBossScore = 4000;
+        nextBossTime = 60000;
 
         score = 0;
-        lives = 3;
+        lives = 4;
         wave = 1;
         combo = 0;
         comboTimer = 0;
@@ -279,10 +384,25 @@ public class GamePanel extends JPanel implements ActionListener {
         screenShake = 0;
         flashTimer = 0;
         lastShot = 0;
-        spawnTimer = 500;
-        spawnInterval = 1400;
+        spawnTimer = 1800;
+        spawnInterval = 2200;
         toastTimer = 0;
         newHighScore = false;
+
+        bossesDefeated = 0;
+        coinsEarnedThisRun = 0;
+        plotArmorUsed = false;
+        bossDamageCarry = 0;
+        bossDamageMultiplier = 1;
+        coinMultiplier = 1;
+        dropChanceBonus = 0;
+        baseSpeedMultiplier = 1;
+        baseCooldownMultiplier = 1;
+        runSpeedScale = 1;
+        runCooldownScale = 1;
+        minuteOneShown = false;
+        minuteThreeShown = false;
+        minuteFiveShown = false;
     }
 
     @Override
@@ -293,6 +413,7 @@ public class GamePanel extends JPanel implements ActionListener {
 
     private void update() {
         menuBlink += 16;
+        if (shopMessageTimer > 0) shopMessageTimer -= 16;
 
         if (toastTimer > 0) toastTimer -= 16;
         if (flashTimer > 0) flashTimer -= 16;
@@ -304,11 +425,13 @@ public class GamePanel extends JPanel implements ActionListener {
 
         updateEffects();
 
-        if (state == State.MENU || state == State.GAME_OVER || state == State.PAUSED) {
+        if (state == State.MENU || state == State.GAME_OVER
+                || state == State.PAUSED || state == State.SHOP) {
             return;
         }
 
         elapsed += 16;
+        checkRunMilestones();
 
         player.update();
 
@@ -327,11 +450,31 @@ public class GamePanel extends JPanel implements ActionListener {
         updateWave();
     }
 
+    private void checkRunMilestones() {
+        if (!minuteOneShown && elapsed >= 60000) {
+            minuteOneShown = true;
+            lives = Math.min(getMaxLives(), lives + 1);
+            showToast("1 MINUTE  +20 COINS  +1 LIFE", 2400);
+            Sound.wave();
+        }
+        if (!minuteThreeShown && elapsed >= 180000) {
+            minuteThreeShown = true;
+            lives = Math.min(getMaxLives(), lives + 1);
+            showToast("3 MINUTES  +50 COINS  +1 LIFE", 2400);
+            Sound.wave();
+        }
+        if (!minuteFiveShown && elapsed >= 300000) {
+            minuteFiveShown = true;
+            lives = Math.min(getMaxLives(), lives + 1);
+            showToast("5 MINUTE SURVIVOR  +100 COINS  +1 LIFE", 2800);
+            Sound.bossDefeat();
+        }
+    }
+
     private void handleShooting() {
-        long now = System.currentTimeMillis();
-        if (shooting && now - lastShot >= player.getShootCooldown()) {
+        if (shooting && elapsed - lastShot >= player.getShootCooldown()) {
             firePlayerShot();
-            lastShot = now;
+            lastShot = elapsed;
         }
     }
 
@@ -362,13 +505,24 @@ public class GamePanel extends JPanel implements ActionListener {
         return 1 + Math.min(combo, 20) / 5;
     }
 
+    private int getMaxLives() {
+        return 4 + meta.getLevel(MetaProgress.GIGACHAD_HULL);
+    }
+
     private void updateWave() {
-        int newWave = 1 + (int) (elapsed / 15000);
+        int newWave = 1 + (int) (elapsed / 20000);
         if (newWave != wave) {
             wave = newWave;
+            runCooldownScale = Math.max(0.55, runCooldownScale * 0.985);
+            applyRunScaling();
             showToast("WAVE " + wave, 1300);
             Sound.wave();
         }
+    }
+
+    private void applyRunScaling() {
+        player.setSpeedMultiplier(baseSpeedMultiplier * runSpeedScale);
+        player.setCooldownMultiplier(baseCooldownMultiplier * runCooldownScale);
     }
 
     // ------------------------------------------------------------------
@@ -393,7 +547,13 @@ public class GamePanel extends JPanel implements ActionListener {
             if (boss != null && !boss.isEntering()
                     && bullet.getBounds().intersects(boss.getBounds())) {
 
-                boss.damage(1);
+                bossDamageCarry += bossDamageMultiplier;
+                int damage = (int) bossDamageCarry;
+                bossDamageCarry -= damage;
+                if (damage > 0) {
+                    boss.damage(damage);
+                }
+
                 bullets.remove(i);
                 spawnSparks(bullet.getX(), bullet.getY(), 5,
                         new Color(255, 180, 80), 3);
@@ -446,7 +606,8 @@ public class GamePanel extends JPanel implements ActionListener {
         Sound.explosion();
         screenShake = Math.max(screenShake, enemy.getType() == Enemy.TYPE_TANK ? 7 : 3);
 
-        if (random.nextDouble() < 0.14) {
+        double dropChance = (elapsed < 30000 ? 0.18 : 0.14) + dropChanceBonus;
+        if (random.nextDouble() < dropChance) {
             powerUps.add(new PowerUp(cx, cy, randomPowerUpType()));
         }
     }
@@ -484,24 +645,33 @@ public class GamePanel extends JPanel implements ActionListener {
                 continue;
             }
 
-            double shootChance;
-            switch (enemy.getType()) {
-                case Enemy.TYPE_TANK:
-                    shootChance = 0.0038;
-                    break;
-                case Enemy.TYPE_DIVER:
-                    shootChance = 0.0012;
-                    break;
-                default:
-                    shootChance = 0.0008;
-                    break;
+            double shootChance = 0;
+
+            // No enemy fire during the opening seconds, then ramp in gradually.
+            if (elapsed > 10000) {
+                switch (enemy.getType()) {
+                    case Enemy.TYPE_TANK:
+                        shootChance = Math.min(0.0040, 0.0018 + wave * 0.00008);
+                        break;
+                    case Enemy.TYPE_DIVER:
+                        if (wave >= 4) {
+                            shootChance = Math.min(0.0018, 0.0006 + wave * 0.00005);
+                        }
+                        break;
+                    default:
+                        if (wave >= 3) {
+                            shootChance = Math.min(0.0012, 0.0003 + wave * 0.00004);
+                        }
+                        break;
+                }
             }
 
             if (random.nextDouble() < shootChance) {
                 enemyBullets.add(new EnemyBullet(
                         enemy.getX() + enemy.getWidth() / 2.0,
                         enemy.getY() + enemy.getHeight(),
-                        0, 4.4, new Color(255, 110, 70)));
+                        0, 4.0 + Math.min(1.8, wave * 0.06),
+                        new Color(255, 110, 70)));
             }
         }
     }
@@ -510,22 +680,29 @@ public class GamePanel extends JPanel implements ActionListener {
         int type = Enemy.TYPE_GRUNT;
         double roll = random.nextDouble();
 
-        if (wave >= 2 && roll < 0.28) {
+        double diverChance = 0.22 + Math.min(0.10, wave * 0.005);
+        double tankChance = 0.15 + Math.min(0.15, wave * 0.01);
+
+        if (wave >= 3 && roll < diverChance) {
             type = Enemy.TYPE_DIVER;
-        } else if (wave >= 4 && roll > 0.82) {
+        } else if (wave >= 5 && roll > 1.0 - tankChance) {
             type = Enemy.TYPE_TANK;
         }
 
         int x = 20 + random.nextInt(WIDTH - 90);
-        enemies.add(new Enemy(x, -60, type));
+        double speedScale = 1.0 + Math.min(0.6, (wave - 1) * 0.02);
+        enemies.add(new Enemy(x, -60, type, speedScale, wave));
     }
 
     private void updateSpawner() {
         spawnTimer -= 16;
         if (spawnTimer > 0) return;
 
-        int count = 1 + Math.min(2, wave / 3);
-        if (wave >= 5 && random.nextDouble() < 0.35) {
+        int count = 1 + Math.min(2, wave / 5);
+        if (wave >= 8 && random.nextDouble() < 0.30) {
+            count++;
+        }
+        if (wave >= 14 && random.nextDouble() < 0.25) {
             count++;
         }
 
@@ -533,9 +710,9 @@ public class GamePanel extends JPanel implements ActionListener {
             spawnEnemy();
         }
 
-        spawnInterval = Math.max(460, 1400 - wave * 65);
+        spawnInterval = Math.max(420, 2200 - wave * 70);
         if (bossActive) {
-            spawnInterval *= 1.7;
+            spawnInterval *= 2.0;
         }
 
         spawnTimer = spawnInterval + random.nextInt(350);
@@ -543,6 +720,8 @@ public class GamePanel extends JPanel implements ActionListener {
 
     private void updateEnemyBullets() {
         for (int i = enemyBullets.size() - 1; i >= 0; i--) {
+            if (i >= enemyBullets.size()) continue;
+
             EnemyBullet bullet = enemyBullets.get(i);
             bullet.update();
 
@@ -604,7 +783,7 @@ public class GamePanel extends JPanel implements ActionListener {
                 message = "SHIELD ONLINE!";
                 break;
             default:
-                if (lives < 5) {
+                if (lives < getMaxLives()) {
                     lives++;
                     message = "EXTRA LIFE!";
                 } else {
@@ -689,7 +868,7 @@ public class GamePanel extends JPanel implements ActionListener {
             double dx = player.getX() + player.getWidth() / 2.0 - mx;
             double dy = player.getY() + player.getHeight() / 2.0 - my;
             double distance = Math.max(1, Math.hypot(dx, dy));
-            double speed = boss.isEnraged() ? 6.2 : 5.0;
+            double speed = (boss.isEnraged() ? 5.8 : 4.8) + boss.getLevel() * 0.15;
 
             enemyBullets.add(new EnemyBullet(mx, my,
                     dx / distance * speed, dy / distance * speed,
@@ -697,7 +876,7 @@ public class GamePanel extends JPanel implements ActionListener {
 
         } else if (pattern == 1) {
             // Three-way spread.
-            double speed = boss.isEnraged() ? 5.6 : 4.6;
+            double speed = (boss.isEnraged() ? 5.2 : 4.3) + boss.getLevel() * 0.12;
             for (int i = -1; i <= 1; i++) {
                 double angle = Math.toRadians(90 + i * 24);
                 enemyBullets.add(new EnemyBullet(mx, my,
@@ -706,8 +885,8 @@ public class GamePanel extends JPanel implements ActionListener {
             }
         } else {
             // Drum-beat radial burst across the lower half.
-            int count = boss.isEnraged() ? 11 : 8;
-            double speed = boss.isEnraged() ? 4.8 : 3.9;
+            int count = (boss.isEnraged() ? 10 : 7) + Math.min(4, boss.getLevel() / 2);
+            double speed = (boss.isEnraged() ? 4.5 : 3.7) + boss.getLevel() * 0.12;
 
             for (int i = 0; i < count; i++) {
                 double angle = Math.toRadians(25 + (130.0 / (count - 1)) * i);
@@ -740,11 +919,17 @@ public class GamePanel extends JPanel implements ActionListener {
 
         boss = null;
         bossActive = false;
+        bossesDefeated++;
+        bossDamageCarry = 0;
 
-        nextBossScore = score + 2200 + bossLevel * 1200;
-        nextBossTime = elapsed + 42000 + bossLevel * 12000;
+        runCooldownScale = Math.max(0.55, runCooldownScale * 0.96);
+        runSpeedScale = Math.min(1.2, runSpeedScale * 1.02);
+        applyRunScaling();
 
-        if (lives < 5) lives++;
+        nextBossScore = score + 2500 + bossLevel * 1000;
+        nextBossTime = elapsed + Math.max(35000, 55000 - bossLevel * 3000);
+
+        if (lives < getMaxLives()) lives++;
 
         for (int i = 0; i < 3; i++) {
             powerUps.add(new PowerUp(180 + i * 220,
@@ -783,7 +968,18 @@ public class GamePanel extends JPanel implements ActionListener {
         Sound.playerHit();
 
         if (lives <= 0) {
-            endGame();
+            if (meta.hasPlotArmor() && !plotArmorUsed) {
+                plotArmorUsed = true;
+                lives = 2;
+                player.setInvulnerable(3000);
+                enemyBullets.clear();
+                screenShake = 30;
+                flashTimer = 200;
+                showToast("PLOT ARMOR!  SECOND CHANCE", 2600);
+                Sound.bossDefeat();
+            } else {
+                endGame();
+            }
         }
     }
 
@@ -792,7 +988,22 @@ public class GamePanel extends JPanel implements ActionListener {
         toastTimer = 0;
         bossWarning = 0;
         Sound.gameOver();
+        awardRunCoins();
         submitScore();
+    }
+
+    private void awardRunCoins() {
+        int minutes = (int) (elapsed / 60000);
+        int base = score / 100 + bossesDefeated * 20 + minutes * 15;
+
+        if (elapsed >= 60000) base += 20;
+        if (elapsed >= 180000) base += 50;
+        if (elapsed >= 300000) base += 100;
+
+        base = Math.max(10, base);
+        coinsEarnedThisRun = (int) Math.round(base * coinMultiplier);
+        meta.addCoins(coinsEarnedThisRun);
+        meta.recordRun(score, (int) (elapsed / 1000));
     }
 
     private void submitScore() {
@@ -804,6 +1015,7 @@ public class GamePanel extends JPanel implements ActionListener {
         }
 
         highScore = leaderboard.isEmpty() ? score : leaderboard.get(0).score;
+        highScore = Math.max(highScore, meta.getBestScore());
         newHighScore = !leaderboard.isEmpty()
                 && leaderboard.get(0).score == score
                 && leaderboard.get(0).name.equals(playerName);
@@ -888,7 +1100,11 @@ public class GamePanel extends JPanel implements ActionListener {
 
         drawBackground(g);
 
-        if (state != State.MENU) {
+        boolean drawGameWorld = state == State.PLAYING
+                || state == State.PAUSED
+                || state == State.GAME_OVER;
+
+        if (drawGameWorld) {
             Graphics2D world = (Graphics2D) g.create();
             if (screenShake > 0) {
                 int shakeX = (int) ((random.nextDouble() - 0.5) * screenShake);
@@ -902,6 +1118,8 @@ public class GamePanel extends JPanel implements ActionListener {
 
         if (state == State.MENU) {
             drawMenu(g);
+        } else if (state == State.SHOP) {
+            drawShop(g);
         } else {
             if (state == State.PLAYING || state == State.PAUSED) {
                 drawHud(g);
@@ -919,7 +1137,9 @@ public class GamePanel extends JPanel implements ActionListener {
             drawWarning(g);
         }
 
-        drawToast(g);
+        if (state != State.SHOP) {
+            drawToast(g);
+        }
 
         if (flashTimer > 0) {
             g.setColor(new Color(255, 60, 60,
@@ -1030,7 +1250,7 @@ public class GamePanel extends JPanel implements ActionListener {
         int w = boss.getWidth();
         int h = boss.getHeight();
 
-        int glowAlpha = boss.isEnraged() ? 75 : 40;
+        int glowAlpha = boss.isEnraged() ? 45 : 25;
         Color glow = boss.isEnraged()
                 ? new Color(255, 60, 30, glowAlpha)
                 : new Color(255, 140, 50, glowAlpha);
@@ -1045,8 +1265,10 @@ public class GamePanel extends JPanel implements ActionListener {
         }
 
         if (boss.isFlashing()) {
-            g.setColor(new Color(255, 255, 255, 110));
-            g.fillOval(x + 20, y + 20, w - 40, h - 40);
+            g.setColor(new Color(255, 255, 255, 130));
+            g.setStroke(new BasicStroke(3f));
+            g.drawOval(x + 22, y + 22, w - 44, h - 44);
+            g.setStroke(new BasicStroke(1f));
         }
     }
 
@@ -1094,7 +1316,7 @@ public class GamePanel extends JPanel implements ActionListener {
 
         g.setFont(new Font("Arial", Font.PLAIN, 12));
         g.setColor(new Color(150, 195, 255));
-        g.drawString("BEST " + highScore, 16, 44);
+        g.drawString("BEST " + highScore + "    TIME " + formatTime(elapsed), 16, 44);
 
         g.setFont(new Font("Arial", Font.BOLD, 16));
         g.setColor(new Color(170, 220, 255));
@@ -1117,7 +1339,7 @@ public class GamePanel extends JPanel implements ActionListener {
         g.drawString("LIVES", WIDTH - 104, 40);
 
         for (int i = 0; i < lives; i++) {
-            int lx = WIDTH - 66 + i * 14;
+            int lx = WIDTH - 74 + i * 10;
             int ly = 31;
             int[] xs = {lx + 5, lx, lx + 10};
             int[] ys = {ly, ly + 10, ly + 10};
@@ -1282,6 +1504,14 @@ public class GamePanel extends JPanel implements ActionListener {
         g.setColor(blink ? new Color(90, 250, 200) : new Color(40, 150, 130));
         g.drawString("PRESS ENTER TO LAUNCH", 60, 490);
 
+        g.setFont(new Font("Arial", Font.BOLD, 17));
+        g.setColor(new Color(255, 200, 90));
+        g.drawString("TAB  \u2014  MEME SHOP", 60, 522);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 14));
+        g.setColor(new Color(200, 215, 235));
+        g.drawString("MEME COINS: " + meta.getCoins(), 60, 548);
+
         g.setFont(new Font("Arial", Font.BOLD, 14));
         g.setColor(new Color(255, 190, 90));
         g.drawString("TOP PILOTS", 560, 410);
@@ -1301,9 +1531,11 @@ public class GamePanel extends JPanel implements ActionListener {
 
         g.setFont(new Font("Arial", Font.PLAIN, 11));
         g.setColor(new Color(120, 130, 150));
-        g.drawString(Sound.isEnabled() ? "Sound: on (M)" : "Sound: off (M)",
-                560, 555);
-        g.drawString("v2.0", 745, 580);
+        g.drawString(Sound.isEnabled() ? "Sound: on" : "Sound: off", 560, 555);
+        g.drawString("Best run: " + (meta.getBestTimeSeconds() > 0
+                        ? formatTime(meta.getBestTimeSeconds() * 1000L) : "--:--"),
+                560, 575);
+        g.drawString("v3.0", 745, 580);
     }
 
     private void drawPause(Graphics2D g) {
@@ -1325,28 +1557,38 @@ public class GamePanel extends JPanel implements ActionListener {
         g.setColor(new Color(0, 0, 8, 205));
         g.fillRect(0, 0, WIDTH, HEIGHT);
 
-        g.setFont(new Font("Arial", Font.BOLD, 58));
+        g.setFont(new Font("Arial", Font.BOLD, 56));
         g.setColor(new Color(255, 70, 60));
-        drawCentered(g, "GAME OVER", 145);
+        drawCentered(g, "GAME OVER", 135);
 
         g.setFont(new Font("Arial", Font.BOLD, 24));
         g.setColor(Color.WHITE);
-        drawCentered(g, "SCORE  " + score, 205);
+        drawCentered(g, "SCORE  " + score, 190);
 
-        g.setFont(new Font("Arial", Font.PLAIN, 16));
+        g.setFont(new Font("Arial", Font.PLAIN, 15));
+        g.setColor(new Color(170, 205, 245));
+        drawCentered(g, "TIME " + formatTime(elapsed)
+                + "     BOSSES " + bossesDefeated, 218);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 15));
         g.setColor(new Color(160, 200, 255));
-        drawCentered(g, "BEST  " + highScore, 235);
+        drawCentered(g, "BEST  " + highScore, 242);
+
+        g.setFont(new Font("Arial", Font.BOLD, 16));
+        g.setColor(new Color(255, 210, 100));
+        drawCentered(g, "MEME COINS +" + coinsEarnedThisRun
+                + "     TOTAL " + meta.getCoins(), 270);
 
         if (newHighScore) {
             boolean on = (menuBlink / 300) % 2 == 0;
-            g.setFont(new Font("Arial", Font.BOLD, 20));
+            g.setFont(new Font("Arial", Font.BOLD, 19));
             g.setColor(on ? new Color(255, 220, 80) : new Color(160, 120, 20));
-            drawCentered(g, "NEW HIGH SCORE!", 270);
+            drawCentered(g, "NEW HIGH SCORE!", 296);
         }
 
         g.setFont(new Font("Arial", Font.BOLD, 15));
         g.setColor(new Color(255, 190, 90));
-        drawCentered(g, "TOP PILOTS", 315);
+        drawCentered(g, "TOP PILOTS", 328);
 
         g.setFont(new Font("Arial", Font.PLAIN, 14));
         g.setColor(new Color(225, 232, 245));
@@ -1354,18 +1596,167 @@ public class GamePanel extends JPanel implements ActionListener {
         for (int i = 0; i < count; i++) {
             ScoreEntry entry = leaderboard.get(i);
             drawCentered(g, (i + 1) + ". " + entry.name + "   " + entry.score,
-                    345 + i * 22);
+                    354 + i * 22);
         }
 
         boolean blink = (menuBlink / 450) % 2 == 0;
-        g.setFont(new Font("Arial", Font.BOLD, 19));
+        g.setFont(new Font("Arial", Font.BOLD, 18));
         g.setColor(blink ? new Color(90, 250, 200) : new Color(40, 150, 130));
-        drawCentered(g, "ENTER  \u2014  MENU        R  \u2014  RETRY", 505);
+        drawCentered(g, "ENTER \u2014 MENU     R \u2014 RETRY     TAB \u2014 SHOP", 510);
+    }
+
+    private void drawShop(Graphics2D g) {
+        g.setColor(new Color(0, 0, 10, 205));
+        g.fillRect(0, 0, WIDTH, HEIGHT);
+
+        g.setFont(new Font("Arial", Font.BOLD, 34));
+        g.setColor(Color.WHITE);
+        drawCentered(g, "MEME SHOP", 46);
+
+        g.setFont(new Font("Arial", Font.PLAIN, 12));
+        g.setColor(new Color(175, 200, 230));
+        drawCentered(g, "Permanent upgrades. Meme coins carry over between runs.", 66);
+
+        drawCoin(g, 682, 36, 11);
+        g.setFont(new Font("Arial", Font.BOLD, 18));
+        g.setColor(new Color(255, 215, 90));
+        g.drawString(String.valueOf(meta.getCoins()), 702, 43);
+
+        int x = 40;
+        int w = 720;
+        int rowHeight = 42;
+        int gap = 4;
+        int startY = 88;
+
+        for (int i = 0; i < MetaProgress.ITEM_COUNT; i++) {
+            int y = startY + i * (rowHeight + gap);
+            boolean selected = i == shopSelection;
+
+            g.setColor(selected ? new Color(35, 75, 105, 215)
+                    : new Color(10, 18, 32, 190));
+            g.fillRoundRect(x, y, w, rowHeight, 10, 10);
+
+            if (selected) {
+                g.setColor(new Color(120, 220, 255, 190));
+                g.setStroke(new BasicStroke(2f));
+                g.drawRoundRect(x, y, w, rowHeight, 10, 10);
+                g.setStroke(new BasicStroke(1f));
+            }
+
+            int iconSize = 28;
+            int iconX = x + 10;
+            int iconY = y + 7;
+
+            if (shopIcons[i] != null && shopIcons[i].isLoaded()) {
+                g.drawImage(shopIcons[i].getImage(), iconX, iconY,
+                        iconSize, iconSize, null);
+            } else {
+                drawFallbackIcon(g, iconX, iconY, iconSize, i);
+            }
+
+            g.setFont(new Font("Arial", Font.BOLD, 13));
+            g.setColor(selected ? Color.WHITE : new Color(225, 235, 250));
+            g.drawString(MetaProgress.NAMES[i], x + 50, y + 18);
+
+            g.setFont(new Font("Arial", Font.PLAIN, 10));
+            g.setColor(selected ? new Color(205, 225, 245)
+                    : new Color(150, 170, 195));
+            g.drawString(MetaProgress.DESCRIPTIONS[i], x + 50, y + 33);
+
+            int level = meta.getLevel(i);
+            int max = MetaProgress.MAX_LEVELS[i];
+
+            g.setFont(new Font("Arial", Font.BOLD, 11));
+            g.setColor(new Color(180, 205, 235));
+            g.drawString("LV " + level + "/" + max, x + w - 212, y + 25);
+
+            for (int pip = 0; pip < max; pip++) {
+                g.setColor(pip < level ? MetaProgress.COLORS[i] : new Color(48, 58, 78));
+                g.fillOval(x + w - 160 + pip * 9, y + 19, 6, 6);
+            }
+
+            String costText;
+            Color costColor;
+
+            if (meta.isMaxed(i)) {
+                costText = "MAXED";
+                costColor = new Color(255, 220, 90);
+            } else {
+                costText = String.valueOf(meta.getCost(i));
+                costColor = meta.getCoins() >= meta.getCost(i)
+                        ? new Color(255, 215, 90)
+                        : new Color(255, 110, 100);
+            }
+
+            g.setFont(new Font("Arial", Font.BOLD, 14));
+            g.setColor(costColor);
+            int costWidth = g.getFontMetrics().stringWidth(costText);
+            g.drawString(costText, x + w - 20 - costWidth, y + 26);
+
+            if (!meta.isMaxed(i)) {
+                drawCoin(g, x + w - 30 - costWidth, y + 18, 8);
+            }
+        }
+
+        g.setFont(new Font("Arial", Font.PLAIN, 12));
+        g.setColor(new Color(170, 190, 215));
+        drawCentered(g, "UP / DOWN  select      ENTER  buy      ESC / TAB  back", 578);
+
+        if (shopMessageTimer > 0 && !shopMessage.isEmpty()) {
+            float alpha = Math.min(1f, shopMessageTimer / 300f);
+            g.setFont(new Font("Arial", Font.BOLD, 13));
+            g.setColor(new Color(255, 230, 140, (int) (alpha * 255)));
+            drawCentered(g, shopMessage, 596);
+        }
+    }
+
+    private void drawFallbackIcon(Graphics2D g, int x, int y, int size, int item) {
+        Color color = MetaProgress.COLORS[item];
+
+        g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 55));
+        g.fillRoundRect(x - 2, y - 2, size + 4, size + 4, 8, 8);
+
+        g.setColor(color);
+        g.fillRoundRect(x, y, size, size, 7, 7);
+
+        g.setColor(new Color(15, 20, 35, 205));
+        g.fillRoundRect(x + 3, y + 3, size - 6, size - 6, 5, 5);
+
+        String[] parts = MetaProgress.NAMES[item].split(" ");
+        String initials = parts[0].substring(0, 1)
+                + (parts.length > 1 ? parts[parts.length - 1].substring(0, 1) : "");
+
+        g.setColor(Color.WHITE);
+        g.setFont(new Font("Arial", Font.BOLD, 11));
+        FontMetrics metrics = g.getFontMetrics();
+        g.drawString(initials,
+                x + (size - metrics.stringWidth(initials)) / 2,
+                y + size / 2 + metrics.getAscent() / 2 - 2);
+    }
+
+    private void drawCoin(Graphics2D g, int x, int y, int radius) {
+        g.setColor(new Color(255, 200, 50, 50));
+        g.fillOval(x - radius - 3, y - radius - 3,
+                (radius + 3) * 2, (radius + 3) * 2);
+
+        g.setColor(new Color(255, 205, 60));
+        g.fillOval(x - radius, y - radius, radius * 2, radius * 2);
+
+        g.setColor(new Color(140, 90, 10));
+        g.setFont(new Font("Arial", Font.BOLD, Math.max(9, radius + 2)));
+        FontMetrics metrics = g.getFontMetrics();
+        g.drawString("M", x - metrics.stringWidth("M") / 2,
+                y + metrics.getAscent() / 2 - 1);
     }
 
     private void drawCentered(Graphics2D g, String text, int y) {
         FontMetrics metrics = g.getFontMetrics();
         g.drawString(text, (WIDTH - metrics.stringWidth(text)) / 2, y);
+    }
+
+    private String formatTime(long millis) {
+        long seconds = millis / 1000;
+        return String.format("%02d:%02d", seconds / 60, seconds % 60);
     }
 
     // ------------------------------------------------------------------

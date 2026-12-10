@@ -33,31 +33,41 @@ public class Enemy {
     }
 
     public Enemy(int startX, int startY, int type) {
+        this(startX, startY, type, 1.0);
+    }
+
+    public Enemy(int startX, int startY, int type, double speedScale) {
+        this(startX, startY, type, speedScale, 1);
+    }
+
+    public Enemy(int startX, int startY, int type, double speedScale, int wave) {
         this.x = startX;
         this.y = startY;
         this.type = type;
+
+        int tier = Math.max(1, wave);
 
         switch (type) {
             case TYPE_DIVER:
                 width = 32;
                 height = 42;
-                hp = 1;
-                points = 150;
-                speed = 2.6;
+                hp = 1 + tier / 25;
+                points = 150 + (hp - 1) * 40;
+                speed = 2.0 * speedScale;
                 break;
             case TYPE_TANK:
                 width = 52;
                 height = 60;
-                hp = 4;
-                points = 350;
-                speed = 1.1;
+                hp = 4 + tier / 8;
+                points = 350 + (hp - 4) * 60;
+                speed = 0.95 * speedScale;
                 break;
             default:
                 width = 38;
                 height = 50;
-                hp = 1;
-                points = 100;
-                speed = 1.7;
+                hp = 1 + tier / 20;
+                points = 100 + (hp - 1) * 40;
+                speed = 1.35 * speedScale;
                 break;
         }
 

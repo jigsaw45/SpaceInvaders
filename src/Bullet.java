@@ -11,7 +11,7 @@ public class Bullet {
 
     private final int width = 6;
     private final int height = 14;
-    private final double speed = 14;
+    private final double speed = 15;
 
     public Bullet(int startX, int startY) {
         this(startX, startY, 0);
