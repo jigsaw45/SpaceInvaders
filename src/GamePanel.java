@@ -15,6 +15,8 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.File;
@@ -34,7 +36,7 @@ public class GamePanel extends JPanel implements ActionListener {
     public static final int HEIGHT = 600;
 
     private enum State {
-        MENU, PLAYING, PAUSED, GAME_OVER, SHOP
+        MENU, PLAYING, PAUSED, GAME_OVER, SHOP, CARD_SELECT
     }
 
     private static class ScoreEntry {
@@ -136,6 +138,28 @@ public class GamePanel extends JPanel implements ActionListener {
     private double runSpeedScale = 1;
     private double runCooldownScale = 1;
 
+    // In-run leveling and upgrade cards.
+    private final List<UpgradeCard> cardPool = UpgradeCard.POOL;
+    private final int[] cardLevels = new int[UpgradeCard.POOL.size()];
+    private final List<Integer> cardChoices = new ArrayList<>();
+    private int cardSelection = 0;
+    private int playerLevel = 1;
+    private int xp = 0;
+    private int xpToNext = 100;
+    private int pendingLevelUps = 0;
+    private boolean cardSpaceLocked = false;
+
+    private double cardCooldownMultiplier = 1;
+    private double cardSpeedMultiplier = 1;
+    private double cardXpBonus = 0;
+    private double cardCoinBonus = 0;
+    private double cardDropBonus = 0;
+    private double cardBossDamageBonus = 0;
+    private int cardBulletDamage = 1;
+    private int cardExtraShots = 0;
+    private int cardPierce = 0;
+    private int cardBonusMaxLives = 0;
+
     private Sprite backgroundSprite;
     private Sprite playerSprite;
     private Sprite enemySprite;
@@ -170,7 +194,16 @@ public class GamePanel extends JPanel implements ActionListener {
         timer.start();
 
         setFocusable(true);
+        // Let Tab reach our KeyListener instead of being consumed by Swing focus traversal.
+        setFocusTraversalKeysEnabled(false);
         requestFocusInWindow();
+
+        addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                requestFocusInWindow();
+            }
+        });
 
         addKeyListener(new KeyAdapter() {
             @Override
@@ -183,7 +216,10 @@ public class GamePanel extends JPanel implements ActionListener {
                 int key = e.getKeyCode();
                 if (key == KeyEvent.VK_LEFT || key == KeyEvent.VK_A) movingLeft = false;
                 if (key == KeyEvent.VK_RIGHT || key == KeyEvent.VK_D) movingRight = false;
-                if (key == KeyEvent.VK_SPACE) shooting = false;
+                if (key == KeyEvent.VK_SPACE) {
+                    shooting = false;
+                    cardSpaceLocked = false;
+                }
             }
 
             @Override
@@ -237,6 +273,11 @@ public class GamePanel extends JPanel implements ActionListener {
 
         if (state == State.SHOP) {
             handleShopKey(key);
+            return;
+        }
+
+        if (state == State.CARD_SELECT) {
+            handleCardSelectKey(key);
             return;
         }
 
@@ -320,6 +361,195 @@ public class GamePanel extends JPanel implements ActionListener {
             }
         } else if (key == KeyEvent.VK_ESCAPE || key == KeyEvent.VK_TAB) {
             state = State.MENU;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // IN-RUN LEVELING / UPGRADE CARDS
+    // ------------------------------------------------------------------
+
+    private void handleCardSelectKey(int key) {
+        if (cardChoices.isEmpty()) return;
+        int last = cardChoices.size() - 1;
+
+        if (key == KeyEvent.VK_LEFT || key == KeyEvent.VK_A) {
+            cardSelection = cardSelection == 0 ? last : cardSelection - 1;
+        } else if (key == KeyEvent.VK_RIGHT || key == KeyEvent.VK_D) {
+            cardSelection = cardSelection == last ? 0 : cardSelection + 1;
+        } else if (key == KeyEvent.VK_ENTER || key == KeyEvent.VK_SPACE) {
+            if (key == KeyEvent.VK_SPACE && cardSpaceLocked) return;
+            confirmCard(cardSelection);
+        } else if (key == KeyEvent.VK_1 || key == KeyEvent.VK_NUMPAD1) {
+            confirmCard(0);
+        } else if (key == KeyEvent.VK_2 || key == KeyEvent.VK_NUMPAD2) {
+            confirmCard(1);
+        } else if (key == KeyEvent.VK_3 || key == KeyEvent.VK_NUMPAD3) {
+            confirmCard(2);
+        }
+    }
+
+    private void openCardSelection() {
+        if (pendingLevelUps <= 0) return;
+
+        if (!rollCardChoices()) {
+            // Every card is maxed out: convert the level-up into a small bonus.
+            lives = Math.min(getMaxLives(), lives + 1);
+            score += 500;
+            pendingLevelUps = 0;
+            showToast("CARDS MAXED!  +1 LIFE  +500", 1800);
+            state = State.PLAYING;
+            requestFocusInWindow();
+            return;
+        }
+
+        // If Space was held for auto-fire when the level-up opened, ignore its key-repeat
+        // until the player releases it so a card isn't auto-confirmed.
+        cardSpaceLocked = shooting;
+
+        cardSelection = 0;
+        movingLeft = false;
+        movingRight = false;
+        shooting = false;
+        state = State.CARD_SELECT;
+        Sound.powerUp();
+        requestFocusInWindow();
+    }
+
+    /** Rolls up to three distinct, non-maxed cards weighted by rarity. */
+    private boolean rollCardChoices() {
+        cardChoices.clear();
+
+        List<Integer> available = new ArrayList<>();
+        for (int i = 0; i < cardPool.size(); i++) {
+            if (cardLevels[i] < cardPool.get(i).maxLevel) {
+                available.add(i);
+            }
+        }
+
+        if (available.isEmpty()) return false;
+
+        int picks = Math.min(3, available.size());
+        while (cardChoices.size() < picks) {
+            int totalWeight = 0;
+            for (int index : available) {
+                totalWeight += cardPool.get(index).weight();
+            }
+
+            int roll = random.nextInt(totalWeight);
+            int chosenPos = 0;
+            for (int k = 0; k < available.size(); k++) {
+                roll -= cardPool.get(available.get(k)).weight();
+                if (roll < 0) {
+                    chosenPos = k;
+                    break;
+                }
+            }
+
+            cardChoices.add(available.remove(chosenPos));
+        }
+
+        return true;
+    }
+
+    private void confirmCard(int index) {
+        if (state != State.CARD_SELECT || index < 0 || index >= cardChoices.size()) return;
+
+        applyCard(cardChoices.get(index));
+        Sound.powerUp();
+
+        pendingLevelUps = Math.max(0, pendingLevelUps - 1);
+
+        if (pendingLevelUps > 0) {
+            openCardSelection();
+        } else {
+            cardChoices.clear();
+            cardSelection = 0;
+            movingLeft = false;
+            movingRight = false;
+            shooting = false;
+            state = State.PLAYING;
+            requestFocusInWindow();
+        }
+    }
+
+    private void applyCard(int cardIndex) {
+        UpgradeCard card = cardPool.get(cardIndex);
+        int level = ++cardLevels[cardIndex];
+
+        switch (card.effect) {
+            case COOLDOWN:
+                cardCooldownMultiplier *= card.base;
+                applyRunScaling();
+                break;
+
+            case SPEED:
+                cardSpeedMultiplier *= card.base;
+                applyRunScaling();
+                break;
+
+            case DAMAGE:
+                cardBulletDamage += (int) Math.round(card.base);
+                break;
+
+            case DROP:
+                cardDropBonus += card.base;
+                break;
+
+            case XP:
+                cardXpBonus += card.base;
+                break;
+
+            case COIN:
+                cardCoinBonus += card.base;
+                break;
+
+            case MULTISHOT:
+                cardExtraShots += (int) Math.round(card.base);
+                break;
+
+            case PIERCE:
+                cardPierce += (int) Math.round(card.base);
+                break;
+
+            case MAX_LIFE:
+                cardBonusMaxLives += (int) Math.round(card.base);
+                lives = Math.min(getMaxLives(), lives + 1);
+                break;
+
+            case SHIELD: {
+                lives = Math.min(getMaxLives(), lives + 1);
+                double seconds = card.base + card.per * (level - 1);
+                player.grantShield((int) Math.round(seconds * 1000));
+                break;
+            }
+
+            case BOSS_DAMAGE:
+                cardBossDamageBonus += card.base;
+                break;
+
+            case OVERDRIVE:
+                cardCooldownMultiplier *= card.base;
+                cardBulletDamage += 1;
+                applyRunScaling();
+                break;
+
+            case FURY:
+                cardBossDamageBonus += card.base;
+                cardDropBonus += card.per;
+                break;
+        }
+    }
+
+    private void gainXp(int amount) {
+        if (amount <= 0) return;
+
+        xp += (int) Math.round(amount * (1 + cardXpBonus));
+
+        while (xp >= xpToNext) {
+            xp -= xpToNext;
+            playerLevel++;
+            pendingLevelUps++;
+            xpToNext = 100 + (playerLevel - 1) * 70;
         }
     }
 
@@ -409,6 +639,27 @@ public class GamePanel extends JPanel implements ActionListener {
         minuteOneShown = false;
         minuteThreeShown = false;
         minuteFiveShown = false;
+
+        playerLevel = 1;
+        xp = 0;
+        xpToNext = 100;
+        pendingLevelUps = 0;
+        cardSpaceLocked = false;
+        cardSelection = 0;
+        cardChoices.clear();
+        for (int i = 0; i < cardLevels.length; i++) {
+            cardLevels[i] = 0;
+        }
+        cardCooldownMultiplier = 1;
+        cardSpeedMultiplier = 1;
+        cardXpBonus = 0;
+        cardCoinBonus = 0;
+        cardDropBonus = 0;
+        cardBossDamageBonus = 0;
+        cardBulletDamage = 1;
+        cardExtraShots = 0;
+        cardPierce = 0;
+        cardBonusMaxLives = 0;
     }
 
     @Override
@@ -432,7 +683,8 @@ public class GamePanel extends JPanel implements ActionListener {
         updateEffects();
 
         if (state == State.MENU || state == State.GAME_OVER
-                || state == State.PAUSED || state == State.SHOP) {
+                || state == State.PAUSED || state == State.SHOP
+                || state == State.CARD_SELECT) {
             return;
         }
 
@@ -454,6 +706,10 @@ public class GamePanel extends JPanel implements ActionListener {
         updateBossTrigger();
         updateCombo();
         updateWave();
+
+        if (pendingLevelUps > 0 && state == State.PLAYING) {
+            openCardSelection();
+        }
     }
 
     private void checkRunMilestones() {
@@ -488,11 +744,13 @@ public class GamePanel extends JPanel implements ActionListener {
         int startX = player.getX() + player.getWidth() / 2 - 3;
         int startY = player.getY() - 12;
 
-        bullets.add(new Bullet(startX, startY, 0));
+        bullets.add(new Bullet(startX, startY, 0, cardPierce));
 
-        if (player.isTriple()) {
-            bullets.add(new Bullet(startX, startY + 4, -3.4));
-            bullets.add(new Bullet(startX, startY + 4, 3.4));
+        int sideShots = cardExtraShots + (player.isTriple() ? 1 : 0);
+        for (int i = 1; i <= sideShots; i++) {
+            double vx = 3.4 * i;
+            bullets.add(new Bullet(startX, startY + 4, -vx, cardPierce));
+            bullets.add(new Bullet(startX, startY + 4, vx, cardPierce));
         }
 
         Sound.shoot();
@@ -512,7 +770,7 @@ public class GamePanel extends JPanel implements ActionListener {
     }
 
     private int getMaxLives() {
-        return 4 + meta.getLevel(MetaProgress.GIGACHAD_HULL);
+        return 4 + meta.getLevel(MetaProgress.GIGACHAD_HULL) + cardBonusMaxLives;
     }
 
     private void updateWave() {
@@ -527,8 +785,8 @@ public class GamePanel extends JPanel implements ActionListener {
     }
 
     private void applyRunScaling() {
-        player.setSpeedMultiplier(baseSpeedMultiplier * runSpeedScale);
-        player.setCooldownMultiplier(baseCooldownMultiplier * runCooldownScale);
+        player.setSpeedMultiplier(baseSpeedMultiplier * runSpeedScale * cardSpeedMultiplier);
+        player.setCooldownMultiplier(baseCooldownMultiplier * runCooldownScale * cardCooldownMultiplier);
     }
 
     // ------------------------------------------------------------------
@@ -546,27 +804,40 @@ public class GamePanel extends JPanel implements ActionListener {
             }
 
             if (hitEnemy(bullet)) {
-                bullets.remove(i);
+                if (bullet.getPierceLeft() > 0) {
+                    bullet.consumePierce();
+                } else {
+                    bullets.remove(i);
+                }
                 continue;
             }
 
             if (boss != null && !boss.isEntering()
+                    && bullet.canHit(boss)
                     && bullet.getBounds().intersects(boss.getBounds())) {
 
-                bossDamageCarry += bossDamageMultiplier;
+                bullet.markHit(boss);
+
+                bossDamageCarry += bossDamageMultiplier
+                        * (1 + cardBossDamageBonus) * cardBulletDamage;
                 int damage = (int) bossDamageCarry;
                 bossDamageCarry -= damage;
                 if (damage > 0) {
                     boss.damage(damage);
                 }
 
-                bullets.remove(i);
                 spawnSparks(bullet.getX(), bullet.getY(), 5,
                         new Color(255, 180, 80), 3);
                 Sound.bossHit();
 
                 if (boss.isDead()) {
                     defeatBoss();
+                }
+
+                if (bullet.getPierceLeft() > 0) {
+                    bullet.consumePierce();
+                } else {
+                    bullets.remove(i);
                 }
             }
         }
@@ -575,9 +846,11 @@ public class GamePanel extends JPanel implements ActionListener {
     private boolean hitEnemy(Bullet bullet) {
         for (Enemy enemy : enemies) {
             if (!enemy.isAlive()) continue;
+            if (!bullet.canHit(enemy)) continue;
             if (!bullet.getBounds().intersects(enemy.getBounds())) continue;
 
-            enemy.hit(1);
+            bullet.markHit(enemy);
+            enemy.hit(cardBulletDamage);
             spawnSparks(bullet.getX(), bullet.getY(), 4,
                     new Color(120, 240, 255), 2.5);
 
@@ -600,6 +873,10 @@ public class GamePanel extends JPanel implements ActionListener {
         int gained = enemy.getPoints() * multiplier;
         score += gained;
 
+        int xpGain = enemy.getType() == Enemy.TYPE_TANK ? 40
+                : enemy.getType() == Enemy.TYPE_DIVER ? 22 : 14;
+        gainXp(xpGain);
+
         double cx = enemy.getX() + enemy.getWidth() / 2.0;
         double cy = enemy.getY() + enemy.getHeight() / 2.0;
 
@@ -612,7 +889,7 @@ public class GamePanel extends JPanel implements ActionListener {
         Sound.explosion();
         screenShake = Math.max(screenShake, enemy.getType() == Enemy.TYPE_TANK ? 7 : 3);
 
-        double dropChance = (elapsed < 30000 ? 0.18 : 0.14) + dropChanceBonus;
+        double dropChance = (elapsed < 30000 ? 0.18 : 0.14) + dropChanceBonus + cardDropBonus;
         if (random.nextDouble() < dropChance) {
             powerUps.add(new PowerUp(cx, cy, randomPowerUpType()));
         }
@@ -914,7 +1191,12 @@ public class GamePanel extends JPanel implements ActionListener {
         int bonus = 5000 + bossLevel * 2500;
         score += bonus;
 
+        int xpGain = 200 + bossLevel * 60;
+        gainXp(xpGain);
+
         texts.add(new FloatingText(cx, cy, "+" + bonus, new Color(255, 215, 0)));
+        texts.add(new FloatingText(cx, cy - 20, "+" + xpGain + " XP",
+                new Color(120, 220, 255)));
         spawnBossExplosion(cx, cy);
 
         Sound.bossDefeat();
@@ -1007,7 +1289,7 @@ public class GamePanel extends JPanel implements ActionListener {
         if (elapsed >= 300000) base += 100;
 
         base = Math.max(10, base);
-        coinsEarnedThisRun = (int) Math.round(base * coinMultiplier);
+        coinsEarnedThisRun = (int) Math.round(base * coinMultiplier * (1 + cardCoinBonus));
         meta.addCoins(coinsEarnedThisRun);
         meta.recordRun(score, (int) (elapsed / 1000));
     }
@@ -1108,7 +1390,8 @@ public class GamePanel extends JPanel implements ActionListener {
 
         boolean drawGameWorld = state == State.PLAYING
                 || state == State.PAUSED
-                || state == State.GAME_OVER;
+                || state == State.GAME_OVER
+                || state == State.CARD_SELECT;
 
         if (drawGameWorld) {
             Graphics2D world = (Graphics2D) g.create();
@@ -1127,7 +1410,7 @@ public class GamePanel extends JPanel implements ActionListener {
         } else if (state == State.SHOP) {
             drawShop(g);
         } else {
-            if (state == State.PLAYING || state == State.PAUSED) {
+            if (state == State.PLAYING || state == State.PAUSED || state == State.CARD_SELECT) {
                 drawHud(g);
                 drawBossBar(g);
             }
@@ -1136,6 +1419,8 @@ public class GamePanel extends JPanel implements ActionListener {
                 drawPause(g);
             } else if (state == State.GAME_OVER) {
                 drawGameOver(g);
+            } else if (state == State.CARD_SELECT) {
+                drawCardSelection(g);
             }
         }
 
@@ -1143,7 +1428,7 @@ public class GamePanel extends JPanel implements ActionListener {
             drawWarning(g);
         }
 
-        if (state != State.SHOP) {
+        if (state != State.SHOP && state != State.CARD_SELECT) {
             drawToast(g);
         }
 
@@ -1316,6 +1601,15 @@ public class GamePanel extends JPanel implements ActionListener {
         g.setColor(new Color(120, 200, 255, 40));
         g.drawLine(0, 58, WIDTH, 58);
 
+        // XP bar along the very top of the HUD.
+        g.setColor(new Color(18, 24, 40, 235));
+        g.fillRect(0, 0, WIDTH, 5);
+        int xpFill = (int) (WIDTH * Math.min(1.0, xp / (double) Math.max(1, xpToNext)));
+        if (xpFill > 0) {
+            g.setColor(new Color(255, 200, 80));
+            g.fillRect(0, 0, xpFill, 5);
+        }
+
         g.setFont(new Font("Arial", Font.BOLD, 18));
         g.setColor(Color.WHITE);
         g.drawString("SCORE " + String.format("%06d", score), 16, 24);
@@ -1326,7 +1620,7 @@ public class GamePanel extends JPanel implements ActionListener {
 
         g.setFont(new Font("Arial", Font.BOLD, 16));
         g.setColor(new Color(170, 220, 255));
-        drawCentered(g, "WAVE " + wave, 24);
+        drawCentered(g, "LV " + playerLevel + "   WAVE " + wave, 24);
 
         int multiplier = getMultiplier();
         if (multiplier > 1) {
@@ -1344,13 +1638,24 @@ public class GamePanel extends JPanel implements ActionListener {
         g.setColor(new Color(175, 190, 210));
         g.drawString("LIVES", WIDTH - 104, 40);
 
-        for (int i = 0; i < lives; i++) {
-            int lx = WIDTH - 74 + i * 10;
+        if (lives <= 7) {
+            for (int i = 0; i < lives; i++) {
+                int lx = WIDTH - 74 + i * 10;
+                int ly = 31;
+                int[] xs = {lx + 5, lx, lx + 10};
+                int[] ys = {ly, ly + 10, ly + 10};
+                g.setColor(new Color(120, 240, 255));
+                g.fillPolygon(xs, ys, 3);
+            }
+        } else {
+            int lx = WIDTH - 72;
             int ly = 31;
             int[] xs = {lx + 5, lx, lx + 10};
             int[] ys = {ly, ly + 10, ly + 10};
             g.setColor(new Color(120, 240, 255));
             g.fillPolygon(xs, ys, 3);
+            g.setFont(new Font("Arial", Font.BOLD, 13));
+            g.drawString("x" + lives, WIDTH - 56, 42);
         }
 
         drawPowerUpBars(g);
@@ -1542,6 +1847,156 @@ public class GamePanel extends JPanel implements ActionListener {
                         ? formatTime(meta.getBestTimeSeconds() * 1000L) : "--:--"),
                 560, 575);
         g.drawString("v3.0", 745, 580);
+    }
+
+    private void drawCardSelection(Graphics2D g) {
+        g.setColor(new Color(2, 4, 12, 212));
+        g.fillRect(0, 0, WIDTH, HEIGHT);
+
+        boolean pulse = (menuBlink / 240) % 2 == 0;
+        g.setFont(new Font("Arial", Font.BOLD, 42));
+        g.setColor(pulse ? new Color(255, 225, 110) : new Color(255, 190, 70));
+        drawCentered(g, "LEVEL UP!", 76);
+
+        g.setFont(new Font("Arial", Font.BOLD, 15));
+        g.setColor(new Color(175, 215, 250));
+        String subtitle = "LEVEL " + playerLevel
+                + "  \u2014  CHOOSE AN UPGRADE  \u2022  LASTS FOR THIS RUN";
+        if (pendingLevelUps > 1) {
+            subtitle += "  (+" + (pendingLevelUps - 1) + " MORE)";
+        }
+        drawCentered(g, subtitle, 104);
+
+        int n = cardChoices.size();
+        if (n == 0) return;
+
+        int cardW = 224;
+        int cardH = 336;
+        int gap = 22;
+        int totalW = n * cardW + (n - 1) * gap;
+        int startX = (WIDTH - totalW) / 2;
+        int baseY = 142;
+
+        for (int i = 0; i < n; i++) {
+            boolean selected = i == cardSelection;
+            int cardIndex = cardChoices.get(i);
+            UpgradeCard card = cardPool.get(cardIndex);
+            int current = cardLevels[cardIndex];
+            int next = current + 1;
+            Color rarity = UpgradeCard.RARITY_COLORS[card.rarity];
+
+            int x = startX + i * (cardW + gap);
+            int y = baseY - (selected ? 10 : 0);
+
+            if (selected) {
+                g.setColor(new Color(rarity.getRed(), rarity.getGreen(), rarity.getBlue(), 55));
+                g.fillRoundRect(x - 9, y - 9, cardW + 18, cardH + 18, 30, 30);
+            }
+
+            g.setColor(selected ? new Color(24, 38, 62, 250) : new Color(12, 20, 34, 238));
+            g.fillRoundRect(x, y, cardW, cardH, 18, 18);
+
+            g.setColor(selected ? rarity
+                    : new Color(rarity.getRed(), rarity.getGreen(), rarity.getBlue(), 130));
+            g.setStroke(new BasicStroke(selected ? 4f : 2f));
+            g.drawRoundRect(x, y, cardW, cardH, 18, 18);
+            g.setStroke(new BasicStroke(1f));
+
+            // Rarity label and hotkey badge.
+            g.setFont(new Font("Arial", Font.BOLD, 12));
+            g.setColor(rarity);
+            g.drawString(UpgradeCard.RARITY_NAMES[card.rarity], x + 16, y + 26);
+            g.setColor(new Color(150, 170, 195));
+            String hotkey = "[" + (i + 1) + "]";
+            g.drawString(hotkey,
+                    x + cardW - 16 - g.getFontMetrics().stringWidth(hotkey), y + 26);
+
+            // Emblem with card initials.
+            int cx = x + cardW / 2;
+            int cy = y + 76;
+            int radius = 34;
+            g.setColor(new Color(rarity.getRed(), rarity.getGreen(), rarity.getBlue(),
+                    selected ? 80 : 45));
+            g.fillOval(cx - radius - 4, cy - radius - 4,
+                    (radius + 4) * 2, (radius + 4) * 2);
+            g.setColor(rarity);
+            g.setStroke(new BasicStroke(3f));
+            g.drawOval(cx - radius, cy - radius, radius * 2, radius * 2);
+            g.setStroke(new BasicStroke(1f));
+
+            g.setFont(new Font("Arial", Font.BOLD, 24));
+            g.setColor(Color.WHITE);
+            String initials = card.initials();
+            FontMetrics fm = g.getFontMetrics();
+            g.drawString(initials, cx - fm.stringWidth(initials) / 2,
+                    cy + fm.getAscent() / 2 - 3);
+
+            // Card name.
+            g.setFont(new Font("Arial", Font.BOLD, 17));
+            g.setColor(Color.WHITE);
+            drawCenteredAt(g, card.name, cx, y + 136);
+
+            // Level transition.
+            g.setFont(new Font("Arial", Font.BOLD, 13));
+            g.setColor(new Color(255, 215, 100));
+            String levelText = current == 0
+                    ? "NEW!   LV 1"
+                    : "LV " + current + "  \u2192  LV " + next;
+            drawCenteredAt(g, levelText, cx, y + 160);
+
+            // Divider.
+            g.setColor(new Color(120, 150, 190, 70));
+            g.drawLine(x + 24, y + 174, x + cardW - 24, y + 174);
+
+            // Scaling description for the next level.
+            g.setFont(new Font("Arial", Font.PLAIN, 13));
+            g.setColor(new Color(222, 232, 246));
+            drawWrappedCentered(g, card.describe(next), cx, y + 200, cardW - 40, 20);
+
+            // Level pips.
+            int pipY = y + cardH - 22;
+            int pipGap = 12;
+            int totalPipW = (card.maxLevel - 1) * pipGap;
+            for (int p = 0; p < card.maxLevel; p++) {
+                int px = cx - totalPipW / 2 + p * pipGap;
+                g.setColor(p < next ? rarity : new Color(50, 62, 84));
+                g.fillOval(px - 4, pipY - 4, 8, 8);
+            }
+        }
+
+        g.setFont(new Font("Arial", Font.PLAIN, 14));
+        g.setColor(new Color(170, 190, 215));
+        drawCentered(g, "A / D  or  \u2190 / \u2192   select       ENTER / SPACE   confirm       1  2  3   quick pick", 552);
+    }
+
+    private void drawCenteredAt(Graphics2D g, String text, int centerX, int y) {
+        FontMetrics metrics = g.getFontMetrics();
+        g.drawString(text, centerX - metrics.stringWidth(text) / 2, y);
+    }
+
+    private void drawWrappedCentered(Graphics2D g, String text, int centerX,
+                                     int startY, int maxWidth, int lineHeight) {
+        FontMetrics metrics = g.getFontMetrics();
+        String[] words = text.split(" ");
+        StringBuilder line = new StringBuilder();
+        int y = startY;
+
+        for (String word : words) {
+            String candidate = line.length() == 0 ? word : line + " " + word;
+            if (metrics.stringWidth(candidate) > maxWidth && line.length() > 0) {
+                g.drawString(line.toString(),
+                        centerX - metrics.stringWidth(line.toString()) / 2, y);
+                y += lineHeight;
+                line = new StringBuilder(word);
+            } else {
+                line = new StringBuilder(candidate);
+            }
+        }
+
+        if (line.length() > 0) {
+            g.drawString(line.toString(),
+                    centerX - metrics.stringWidth(line.toString()) / 2, y);
+        }
     }
 
     private void drawPause(Graphics2D g) {

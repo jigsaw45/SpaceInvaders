@@ -1,8 +1,10 @@
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.util.HashSet;
+import java.util.Set;
 
-/** A player projectile. vx lets the triple-shot power-up spread its bullets. */
+/** A player projectile. vx lets spread shots fan out; pierce lets it pass through targets. */
 public class Bullet {
 
     private double x;
@@ -13,14 +15,38 @@ public class Bullet {
     private final int height = 14;
     private final double speed = 15;
 
+    private int pierceLeft;
+    private final Set<Object> hitTargets = new HashSet<>();
+
     public Bullet(int startX, int startY) {
-        this(startX, startY, 0);
+        this(startX, startY, 0, 0);
     }
 
     public Bullet(int startX, int startY, double vx) {
+        this(startX, startY, vx, 0);
+    }
+
+    public Bullet(int startX, int startY, double vx, int pierce) {
         this.x = startX;
         this.y = startY;
         this.vx = vx;
+        this.pierceLeft = Math.max(0, pierce);
+    }
+
+    public int getPierceLeft() {
+        return pierceLeft;
+    }
+
+    public void consumePierce() {
+        if (pierceLeft > 0) pierceLeft--;
+    }
+
+    public boolean canHit(Object target) {
+        return !hitTargets.contains(target);
+    }
+
+    public void markHit(Object target) {
+        hitTargets.add(target);
     }
 
     public void moveUp() {

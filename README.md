@@ -32,6 +32,8 @@ repository root, so run the game from this folder.
 | `Enter` | Start / confirm / buy |
 | `Tab` | Open the Meme Shop (menu or game-over) |
 | `↑` / `↓` or `W` / `S` | Navigate the shop |
+| `←` / `→` or `A` / `D` | Choose a card on the level-up screen |
+| `Enter` / `Space` or `1` / `2` / `3` | Confirm the selected card (or quick-pick) |
 | `R` | Retry from the game-over screen |
 | `Q` | Quit to menu while paused |
 
@@ -51,6 +53,35 @@ pressing `Enter`.
   should last roughly **5–10 minutes**; upgrades let you push deeper.
 - The first Tung Tung arrives at 4,000 points or 60 seconds. Later bosses come
   faster, hit harder and have more health.
+
+## In-run levels and upgrade cards
+
+- Killing enemies and bosses earns **XP**. The gold bar at the top of the HUD is
+  your XP bar, and your current level appears as `LV n` next to the wave.
+- On level-up the game pauses and deals **3 random upgrade cards**, weighted by
+  rarity (Common / Rare / Epic). Pick with `A/D` or arrows, confirm with
+  `Enter`/`Space`, or press `1`, `2` or `3` to quick-pick.
+- Cards last for the current run only. Picking the same card again levels it up
+  and scales its numbers; each card shows `LV current → LV next`, the effect at
+  the next level, and level pips. Multiple queued level-ups show a fresh hand
+  after each pick.
+- 13 cards are in the pool:
+
+| Card | Rarity | Effect | Max |
+| --- | --- | --- | --- |
+| Rapid Fire | Common | −7% fire cooldown per level (stacking) | 5 |
+| Sigma Stride | Common | +6% move speed per level (stacking) | 5 |
+| Heavy Rounds | Common | +1 bullet damage per level | 5 |
+| Lucky Charm | Common | +5% power-up drop chance per level | 4 |
+| XP Surge | Common | +20% XP gain per level | 4 |
+| Coin Rush | Common | +15% meme coins per level | 4 |
+| Side Hustle | Rare | +1 extra side shot on each side per level | 3 |
+| Piercing Rounds | Rare | Bullets pierce +1 enemy per level | 3 |
+| Gigachad Heart | Rare | +1 max life and heal 1 per level | 3 |
+| Shield Core | Rare | Restore 1 life and gain an 8s shield (+4s per level) | 3 |
+| Boss Slayer | Rare | +20% boss damage per level | 5 |
+| Meme Overdrive | Epic | −12% fire cooldown and +1 bullet damage per level | 3 |
+| Tung Tung Fury | Epic | +30% boss damage and +8% drop chance per level | 3 |
 
 ## Permanent upgrades
 
@@ -81,6 +112,10 @@ pressing `Enter`.
   climbing with the wave; bosses get faster and tougher.
 - **In-run momentum**: fire rate improves slightly each wave and after every
   boss, while the 1/3/5-minute milestones heal +1 life and pay bonus coins.
+- **Levels and random upgrade cards**: earn XP from kills, level up during a
+  run, and draft one of three rarity-weighted cards. Cards stack and scale
+  (multishot, piercing, bullet damage, max life, shields, boss damage, XP,
+  coins and drops).
 - **Enemy types**: grunts, weaving divers and armoured tanks.
 - **Power-ups**: rapid fire, triple shot, shields and extra lives.
 - **Combo multiplier** for fast consecutive kills.
@@ -106,6 +141,7 @@ src/
   SpaceInvaders.java   entry point
   GamePanel.java       game loop, states, shop, collisions, HUD and drawing
   MetaProgress.java    persistent coins / upgrades / best-run profile
+  UpgradeCard.java     in-run level-up card definitions and scaling text
   Player.java          ship movement and upgrade-aware timers
   Enemy.java           grunt / diver / tank invaders with wave scaling
   Boss.java            Tung Tung Tung Sahur
