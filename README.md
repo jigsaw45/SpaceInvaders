@@ -89,12 +89,15 @@ pressing `Enter`.
 - **Title, shop, pause and game-over screens**, plus a persistent top-8
   leaderboard.
 
-## Meme Shop icons (optional assets)
+## Meme Shop icons (included)
 
-The shop needs **10 upgrade icons**, one per meme. Drop them in `memes/` using
-the exact filenames listed in `memes/README.md` (128×128 transparent PNGs).
-Missing icons fall back to coloured initials, so art is optional — the game is
-fully playable without it.
+All **10 upgrade icons** are included in `memes/` as 128 × 128 transparent
+PNGs, sourced from recent trends and classic memes (67, Ohio, Jimothy the
+Raccoon, Tralalero Tralala, Skibidi Toilet, GigaChad, Fanum, John Pork and
+more). The shop header also shows a `memes/shopkeeper.png` avatar (Jimothy the
+Raccoon). You can replace any PNG with your own art using the same filename;
+missing icons fall back to coloured initials. See `memes/README.md` and
+`memes/CREDITS.md`.
 
 ## Project layout
 

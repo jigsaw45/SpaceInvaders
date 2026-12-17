@@ -1,13 +1,12 @@
 # Meme Shop icons
 
-The shop needs **10 upgrade icons**. If these files are missing, the game
-draws coloured fallback badges with initials, so this is optional but nice.
+All **10 upgrade icons** are included here as 128 × 128 transparent PNGs, plus
+an optional `shopkeeper.png` avatar shown in the shop header. To replace any
+icon with your own art, keep the same filename, use a square transparent PNG
+(128 × 128 recommended) and restart the game. Missing icons fall back to
+coloured initial badges.
 
-Requirements:
-
-- PNG with transparency
-- 128 × 128 px (square)
-- One per upgrade, exact filenames below
+See [CREDITS.md](CREDITS.md) for where each current image came from.
 
 | File | Upgrade |
 | --- | --- |
@@ -21,6 +20,4 @@ Requirements:
 | `tax_evasion.png` | Fanum Tax Evasion |
 | `plot_armor.png` | Plot Armor |
 | `lucky_loadout.png` | Lucky Loadout |
-
-Optional extras: a shopkeeper banner (`memes/shopkeeper.png`, 400 × 200) can be
-added later; the shop already reuses the Tung Tung boss art on the menu.
+| `shopkeeper.png` | Optional shopkeeper avatar (Jimothy the Raccoon) |

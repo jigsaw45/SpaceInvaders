@@ -140,6 +140,7 @@ public class GamePanel extends JPanel implements ActionListener {
     private Sprite playerSprite;
     private Sprite enemySprite;
     private Sprite bossSprite;
+    private Sprite shopkeeperSprite;
     private BufferedImage backgroundScaled;
 
     private Boss boss;
@@ -210,6 +211,11 @@ public class GamePanel extends JPanel implements ActionListener {
             if (iconFile.isFile()) {
                 shopIcons[i] = new Sprite(MetaProgress.iconPath(i));
             }
+        }
+
+        File shopkeeperFile = new File("memes/shopkeeper.png");
+        if (shopkeeperFile.isFile()) {
+            shopkeeperSprite = new Sprite("memes/shopkeeper.png");
         }
 
         if (backgroundSprite.isLoaded()) {
@@ -1612,6 +1618,12 @@ public class GamePanel extends JPanel implements ActionListener {
         g.setFont(new Font("Arial", Font.BOLD, 34));
         g.setColor(Color.WHITE);
         drawCentered(g, "MEME SHOP", 46);
+
+        if (shopkeeperSprite != null && shopkeeperSprite.isLoaded()) {
+            g.setColor(new Color(255, 200, 90, 35));
+            g.fillOval(33, 5, 66, 66);
+            g.drawImage(shopkeeperSprite.getImage(), 38, 10, 56, 56, null);
+        }
 
         g.setFont(new Font("Arial", Font.PLAIN, 12));
         g.setColor(new Color(175, 200, 230));
