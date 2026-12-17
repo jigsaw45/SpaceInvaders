@@ -359,7 +359,7 @@ public class GamePanel extends JPanel implements ActionListener {
                     Sound.powerUp();
                 }
             }
-        } else if (key == KeyEvent.VK_ESCAPE || key == KeyEvent.VK_TAB) {
+        } else if (key == KeyEvent.VK_ESCAPE) {
             state = State.MENU;
         }
     }
@@ -2167,7 +2167,7 @@ public class GamePanel extends JPanel implements ActionListener {
 
         g.setFont(new Font("Arial", Font.PLAIN, 12));
         g.setColor(new Color(170, 190, 215));
-        drawCentered(g, "UP / DOWN  select      ENTER  buy      ESC / TAB  back", 578);
+        drawCentered(g, "UP / DOWN  select      ENTER  buy      ESC  back", 578);
 
         if (shopMessageTimer > 0 && !shopMessage.isEmpty()) {
             float alpha = Math.min(1f, shopMessageTimer / 300f);
